@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.1.0/felix-sdk-0.1.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.2.0/felix-sdk-0.2.0.tgz
 npx felix --help
 ```
 
@@ -46,7 +46,7 @@ export default defineConfig({
 
 ## SDK の開発
 
-3つのモジュールをまとめて `@felix/sdk` として配布します。アプリからは `defineConfig`、`definePermissions`、`transactionDb` をインポートできます。
+3つのモジュールをまとめて `@felix/sdk` として配布します。アプリからは `defineConfig`、`definePermissions`、`createDrizzle` をインポートできます。
 
 ### ディレクトリ構成と各ファイルの役割
 
@@ -64,7 +64,7 @@ packages/
 │   ├── index.ts                    # PostGraphile を初期化し、RLS 用にユーザー ID とロールを PostgreSQL に渡す
 │   ├── httpServer.ts               # Hono に認証と GraphQL のルートを登録し、リクエストの送信元を検証する
 │   ├── schemaExporter.ts           # GraphQL スキーマをファイルに書き出す
-│   ├── transactionDb.ts            # PostGraphile と同じトランザクションで Drizzle を使えるようにする
+│   ├── drizzle.ts                  # PostGraphile と同じトランザクションで Drizzle を使えるようにする
 │   └── viewerPermissionsPlugin.ts  # 操作可否を返す viewerCanXXX フィールドを GraphQL に追加する
 └── auth/
     ├── index.ts                    # ログイン・コールバック・ユーザー取得・ログアウトとセッション確認を処理する

@@ -1,4 +1,4 @@
-export { transactionDb } from "../engine/index.js";
+export { createDrizzle } from "../engine/index.js";
 export { definePermissions } from "./permissions.js";
 import { loadPermissions } from "./permissions.js";
 import "./dbos.js";
