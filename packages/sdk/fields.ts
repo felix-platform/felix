@@ -1,6 +1,15 @@
-import { getTableColumns, getTableUniqueName } from "drizzle-orm";
-import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
-import type { Field } from "./resolver.js";
+import { getTableUniqueName, is } from "drizzle-orm";
+import { PgColumn } from "drizzle-orm/pg-core";
+
+export type Scalar = {
+  Boolean: boolean;
+  Int: number;
+  Float: number;
+  String: string;
+  UUID: string;
+  Date: string;
+};
+type ScalarField = keyof Scalar | `${keyof Scalar}!`;
 
 const scalars = {
   PgUUID: "UUID",
@@ -18,40 +27,32 @@ const scalars = {
   PgDateString: "Date",
   PgTimestamp: "String",
   PgTimestampString: "String",
-} as const satisfies Record<string, Field>;
+} as const satisfies Record<string, keyof Scalar>;
 
 type Scalars = typeof scalars;
 export type SupportedColumn = PgColumn & { columnType: keyof Scalars };
-export type ColumnField<C extends PgColumn> =
-  `${Scalars[C["columnType"] & keyof Scalars]}${C["_"]["notNull"] extends true ? "!" : ""}`;
-type Fields<C extends PgTable["_"]["columns"]> = {
-  readonly [
-    K in keyof C as C[K] extends SupportedColumn ? K : never
-  ]: ColumnField<C[K]>;
-};
+export type Field = ScalarField | SupportedColumn;
+export type FieldType<F extends Field> = F extends SupportedColumn
+  ? `${Scalars[F["columnType"]]}${F["_"]["notNull"] extends true ? "!" : ""}`
+  : F;
 
-export function columnField(column: PgColumn, key: string) {
-  const scalar = scalars[column.columnType as keyof Scalars];
+export function fieldType(field: Field, key?: string) {
+  if (typeof field === "string") return field;
+  if (!is(field, PgColumn))
+    throw Error(
+      "Expected a Drizzle column or GraphQL scalar" +
+        (key ? " for " + key : ""),
+    );
+  const scalar = scalars[field.columnType];
   if (!scalar)
     throw Error(
-      `Unsupported column type ${column.columnType} for ${getTableUniqueName(column.table)}.${key}`,
+      `Unsupported column type ${field.columnType} for ${getTableUniqueName(field.table)}.${key ?? field.name}`,
     );
-  return column.notNull ? scalar + "!" : scalar;
+  return field.notNull ? scalar + "!" : scalar;
 }
 
-export function fieldsOf<T extends PgTable>(table: T) {
-  const fields = {};
-  for (const [key, column] of Object.entries(getTableColumns(table))) {
-    Object.defineProperty(fields, key, {
-      enumerable: true,
-      get: () => columnField(column, key),
-    });
-  }
-  return fields as Fields<T["_"]["columns"]>;
-}
-
-type Nullable<F extends Field> = F extends `${infer Name}!` ? Name : F;
+type Nullable<T> = T extends `${infer Name}!` ? Name : T;
 
 export function nullable<F extends Field>(field: F) {
-  return field.replace(/!$/, "") as Nullable<F>;
+  return fieldType(field).replace(/!$/, "") as Nullable<FieldType<F>>;
 }

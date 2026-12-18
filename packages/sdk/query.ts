@@ -41,17 +41,15 @@ export function defineQuery<
     returns,
   );
   const inputFields = input && fieldDefinitions(input);
-  const required =
-    input && Object.values(input).some((type) => type.endsWith("!"));
-  const argument = inputFields
-    ? `(input: ${inputType}${required ? "!" : ""})`
+  const argument = inputFields?.sdl
+    ? `(input: ${inputType}${inputFields.required ? "!" : ""})`
     : "";
   return extendSchema(({ pgResources }) => {
     const resource = pgResources[table];
     if (!resource) throw Error("Unknown GraphQL resource " + table);
     return {
       typeDefs: `
-        ${inputFields ? `input ${inputType} { ${inputFields} }` : ""}
+        ${inputFields?.sdl ? `input ${inputType} { ${inputFields.sdl} }` : ""}
         ${resultDefinition}
         extend type Query {
           ${name}${argument}: ${resultType}
@@ -64,7 +62,7 @@ export function defineQuery<
               return loadOneWithPgClient(
                 resource.executor,
                 [
-                  inputFields ? args.getRaw("input") : constant(null),
+                  inputFields?.sdl ? args.getRaw("input") : constant(null),
                   context(),
                 ],
                 async (client, requests) => {

@@ -1,10 +1,6 @@
 import { count, is, sql, sum, type SQL } from "drizzle-orm";
 import { PgColumn } from "drizzle-orm/pg-core";
-import {
-  columnField,
-  type ColumnField,
-  type SupportedColumn,
-} from "./fields.js";
+import { fieldType, type FieldType, type SupportedColumn } from "./fields.js";
 
 type NumericColumn = PgColumn &
   ({ dataType: "number" | "bigint" } | { columnType: "PgNumeric" });
@@ -25,15 +21,15 @@ type Selection = Record<string, SupportedColumn | Aggregate>;
 type SelectionTypes<S extends Selection> = {
   readonly [K in keyof S]: S[K] extends Aggregate
     ? S[K]["graphqlType"]
-    : S[K] extends PgColumn
-      ? ColumnField<S[K]>
+    : S[K] extends SupportedColumn
+      ? FieldType<S[K]>
       : never;
 };
 
 export function defineSelection<const S extends Selection>(fields: S) {
   const types = Object.fromEntries(
     Object.entries(fields).map(([key, value]) => {
-      if (is(value, PgColumn)) return [key, columnField(value, key)];
+      if (is(value, PgColumn)) return [key, fieldType(value, key)];
       if ("graphqlType" in value) return [key, value.graphqlType];
       throw Error(`Expected a Drizzle column or Felix aggregate for ${key}`);
     }),

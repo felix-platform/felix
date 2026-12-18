@@ -10,7 +10,6 @@ import {
   defineMutation,
   defineQuery,
   defineSelection,
-  fieldsOf,
   nullable,
 } from "@felix/sdk";
 import { createEngine, startServer } from "../dist/engine/index.js";
@@ -25,7 +24,6 @@ const invoices = pgSchema(schema).table("invoices", {
   owner: text().notNull(),
   amount: integer().notNull(),
 });
-const f = fieldsOf(invoices);
 const totals = defineSelection({
   count: agg.count(),
   total: agg.sumText(invoices.amount),
@@ -45,7 +43,7 @@ defineQuery({
 const stats = defineQuery({
   name: "invoiceStats",
   table: "invoices",
-  input: { min: "Int!", label: "String" },
+  input: { min: invoices.amount, label: "String" },
   returns: {
     ...totals.types,
     label: "String",
@@ -72,14 +70,36 @@ const stats = defineQuery({
 const entries = defineQuery({
   name: "invoiceEntries",
   table: "invoices",
-  input: { min: nullable(f.amount) },
-  returns: [{ amount: f.amount }],
+  input: { min: nullable(invoices.amount) },
+  returns: [{ amount: invoices.amount }],
   async resolve({ min }, { db }) {
     return db
       .select({ amount: invoices.amount })
       .from(invoices)
       .where(min == null ? undefined : gte(invoices.amount, min))
       .orderBy(invoices.id);
+  },
+});
+
+const amounts = defineQuery({
+  name: "invoiceAmounts",
+  table: "invoices",
+  returns: [invoices.amount],
+  async resolve(_, { db }) {
+    const rows = await db
+      .select({ amount: invoices.amount })
+      .from(invoices)
+      .orderBy(invoices.id);
+    return rows.map((row) => row.amount);
+  },
+});
+
+const owner = defineQuery({
+  name: "currentOwner",
+  table: "invoices",
+  returns: invoices.owner,
+  async resolve(_, { user }) {
+    return user.id;
   },
 });
 
@@ -117,8 +137,12 @@ const change = defineMutation({
 const revise = defineMutation({
   name: "reviseInvoice",
   table: "invoices",
-  input: { id: f.id, amount: f.amount, owner: nullable(f.owner) },
-  returns: { changed: "Boolean!", amount: nullable(f.amount) },
+  input: {
+    id: invoices.id,
+    amount: invoices.amount,
+    owner: nullable(invoices.owner),
+  },
+  returns: { changed: "Boolean!", amount: nullable(invoices.amount) },
   onForbidden: () => ({ changed: false, amount: null }),
   async resolve({ id, amount, owner }, { db }) {
     const [row] = await db
@@ -136,7 +160,7 @@ const batch = defineMutation({
   name: "reviseAmounts",
   table: "invoices",
   input: { min: "Int!", amount: "Int!" },
-  returns: [{ id: "Int!", amount: "Int!" }],
+  returns: [{ id: invoices.id, amount: invoices.amount }],
   onForbidden: () => [],
   async resolve({ min, amount }, { db }) {
     const rows = await db
@@ -151,7 +175,7 @@ const batch = defineMutation({
 const labels = defineMutation({
   name: "returnLabels",
   table: "invoices",
-  input: { label: "String!" },
+  input: { label: invoices.owner },
   returns: ["String"],
   async resolve({ label }) {
     return [label, null];
@@ -161,8 +185,8 @@ const labels = defineMutation({
 defineMutation({
   name: "invalidBatch",
   table: "invoices",
-  input: { id: f.id },
-  returns: [{ id: f.id }],
+  input: { id: invoices.id },
+  returns: [{ id: invoices.id }],
   // @ts-expect-error Each list item must have a numeric id.
   async resolve() {
     return [{ id: "wrong" }];
@@ -189,7 +213,17 @@ try {
     schema,
     role,
     connectionString,
-    plugins: [stats, entries, readOnly, change, revise, batch, labels],
+    plugins: [
+      stats,
+      entries,
+      amounts,
+      owner,
+      readOnly,
+      change,
+      revise,
+      batch,
+      labels,
+    ],
   });
   try {
     const origin = "http://localhost:5173";
@@ -290,6 +324,10 @@ try {
           variable: all,
           filtered: [{ amount: 20 }],
         },
+      });
+      const scalars = await request("a", "{ currentOwner invoiceAmounts }");
+      assert.deepEqual(await scalars.json(), {
+        data: { currentOwner: "a", invoiceAmounts: [10, 20] },
       });
       const missing = await request("a", "{ invoiceStats { count } }");
       assert.ok((await missing.json()).errors?.length);

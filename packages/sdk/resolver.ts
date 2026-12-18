@@ -1,25 +1,28 @@
+import { is } from "drizzle-orm";
+import { PgColumn } from "drizzle-orm/pg-core";
 import { assertName } from "graphql";
+import {
+  fieldType,
+  type Field,
+  type FieldType,
+  type Scalar,
+} from "./fields.js";
 
-type Scalar = {
-  Boolean: boolean;
-  Int: number;
-  Float: number;
-  String: string;
-  UUID: string;
-  Date: string;
-};
-export type Field = keyof Scalar | `${keyof Scalar}!`;
-export type Value<F extends Field> =
-  F extends `${infer S extends keyof Scalar}!`
-    ? Scalar[S]
-    : F extends keyof Scalar
-      ? Scalar[F] | null
-      : never;
+type ScalarValue<F> = F extends `${infer S extends keyof Scalar}!`
+  ? Scalar[S]
+  : F extends keyof Scalar
+    ? Scalar[F] | null
+    : never;
+type Value<F extends Field> = ScalarValue<FieldType<F>>;
 export type Input = Record<string, Field>;
 export type Args<I extends Input> = {
-  [K in keyof I as I[K] extends keyof Scalar ? never : K]: Value<I[K]>;
+  [K in keyof I as FieldType<I[K]> extends keyof Scalar ? never : K]: Value<
+    I[K]
+  >;
 } & {
-  [K in keyof I as I[K] extends keyof Scalar ? K : never]?: Value<I[K]>;
+  [K in keyof I as FieldType<I[K]> extends keyof Scalar ? K : never]?: Value<
+    I[K]
+  >;
 };
 
 type Item = Field | Input;
@@ -39,9 +42,10 @@ export function resolverTypes(name: string, returns: Output) {
   if (list && returns.length !== 1)
     throw Error("Expected one list item type for " + name);
   const item: Item = list ? returns[0] : returns;
-  const fields = typeof item === "string" ? null : fieldDefinitions(item);
+  const scalar = typeof item === "string" || is(item, PgColumn);
+  const fields = scalar ? null : fieldDefinitions(item).sdl;
   if (fields === "") throw Error("Empty result type for " + name);
-  const type = typeof item === "string" ? item : prefix + "Result!";
+  const type = scalar ? fieldType(item) : prefix + "Result!";
   return {
     inputType: prefix + "Input",
     resultType: list ? `[${type}]!` : type,
@@ -50,9 +54,14 @@ export function resolverTypes(name: string, returns: Output) {
 }
 
 export function fieldDefinitions(fields: Input) {
-  return Object.entries(fields)
-    .map(([key, field]) => assertName(key) + ": " + field)
-    .join("\n");
+  const entries = Object.entries(fields).map(([key, field]) => [
+    assertName(key),
+    fieldType(field, key),
+  ]);
+  return {
+    sdl: entries.map(([key, type]) => key + ": " + type).join("\n"),
+    required: entries.some(([, type]) => type.endsWith("!")),
+  };
 }
 
 export function currentUser(ctx: Grafast.Context) {

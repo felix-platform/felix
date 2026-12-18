@@ -1,5 +1,5 @@
 export { defineQuery } from "./query.js";
-export { fieldsOf, nullable } from "./fields.js";
+export { nullable } from "./fields.js";
 export { agg, defineSelection } from "./selection.js";
 export { defineWorkflow } from "./workflow.js";
 export { defineSchedule } from "./schedule.js";

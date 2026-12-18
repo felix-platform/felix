@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { isNotNull, sql } from "drizzle-orm";
+import { getTableColumns, isNotNull, sql } from "drizzle-orm";
 import {
   boolean,
   char,
@@ -17,7 +17,7 @@ import {
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
-import { agg, defineSelection, fieldsOf, nullable } from "@felix/sdk";
+import { agg, defineQuery, defineSelection, nullable } from "@felix/sdk";
 
 const crm = pgSchema("crm");
 const invoices = crm.table("invoices", {
@@ -38,16 +38,51 @@ const expected = {
   approvedAt: "String",
   approvedBy: "String",
 } as const;
-const f = fieldsOf(invoices) satisfies typeof expected;
-assert.deepEqual(f, expected);
-const invoiceId: "UUID" = nullable(f.id);
-const approvedBy: "String" = nullable(f.approvedBy);
+const { types } = defineSelection(getTableColumns(invoices));
+assert.deepEqual(types satisfies typeof expected, expected);
+const invoiceId: "UUID" = nullable(invoices.id);
+const approvedBy: "String" = nullable(invoices.approvedBy);
 assert.equal(invoiceId, "UUID");
 assert.equal(approvedBy, "String");
 assert.equal(nullable(invoiceId), "UUID");
-assert.equal(f.id, "UUID!");
-// @ts-expect-error Fields use Drizzle property names.
-assert.equal(f.customer_id, undefined);
+assert.equal(nullable(types.customerId), "UUID");
+assert.equal(invoices.id.notNull, true);
+assert.equal(types.id, "UUID!");
+
+defineQuery({
+  name: "invoiceFields",
+  table: "invoices",
+  input: {
+    rowId: invoices.id,
+    amount: invoices.amount,
+    issuedOn: invoices.issuedOn,
+    approvedAt: invoices.approvedAt,
+    customer: nullable(invoices.customerId),
+  },
+  returns: {
+    success: "Boolean!",
+    invoiceId: nullable(invoices.id),
+    approvedAt: invoices.approvedAt,
+  },
+  async resolve(input) {
+    input satisfies {
+      rowId: string;
+      amount: number;
+      issuedOn: string;
+      approvedAt?: string | null;
+      customer?: string | null;
+    };
+    // @ts-expect-error Nullable input columns can be omitted.
+    input.approvedAt satisfies string;
+    // @ts-expect-error A numeric column is not a string.
+    input.amount satisfies string;
+    return {
+      success: input.amount > 0,
+      invoiceId: input.customer ? input.rowId : null,
+      approvedAt: input.approvedAt ?? null,
+    };
+  },
+});
 
 const other = crm.table("other", {
   active: boolean().notNull().default(false),
@@ -61,7 +96,7 @@ const other = crm.table("other", {
   date: date({ mode: "date" }),
   time: timestamp({ mode: "string" }).notNull(),
 });
-assert.deepEqual(fieldsOf(other), {
+assert.deepEqual(defineSelection(getTableColumns(other)).types, {
   active: "Boolean!",
   code: "String",
   name: "String",
@@ -74,10 +109,24 @@ assert.deepEqual(fieldsOf(other), {
   time: "String!",
 });
 
-const mixed = fieldsOf(crm.table("mixed", { id: uuid(), meta: jsonb() }));
-assert.equal(mixed.id, "UUID");
+const mixed = crm.table("mixed", { id: uuid(), meta: jsonb() });
+assert.equal(nullable(mixed.id), "UUID");
 // @ts-expect-error Unsupported columns require an explicit resolver field.
-assert.throws(() => mixed.meta, /PgJsonb.*crm\.mixed\.meta/);
+assert.throws(() => nullable(mixed.meta), /PgJsonb.*crm\.mixed\.meta/);
+assert.throws(
+  () =>
+    defineQuery({
+      name: "invalidField",
+      table: "mixed",
+      // @ts-expect-error JSONB cannot be used as a GraphQL scalar.
+      input: { meta: mixed.meta },
+      returns: mixed.id,
+      async resolve() {
+        return null;
+      },
+    }),
+  /PgJsonb.*crm\.mixed\.meta/,
+);
 
 const stats = defineSelection({
   customer: invoices.customerId,

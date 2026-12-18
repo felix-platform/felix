@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.12.0/felix-sdk-0.12.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.13.0/felix-sdk-0.13.0.tgz
 npx felix --help
 ```
 
@@ -46,7 +46,7 @@ export default defineConfig({
 
 ## Drizzle の列から GraphQL の型を取得する
 
-`fieldsOf(table)` は Drizzle のプロパティ名ごとに GraphQL の型を返します。`defineQuery` と `defineMutation` の `input`・`returns` に、公開したい項目を選んで指定します。DB への問い合わせやファイル生成は不要です。
+`defineQuery` と `defineMutation` の `input`・`returns` に Drizzle の列を直接指定できます。たとえば `input: { rowId: invoices.id }` では、GraphQL の項目名は `rowId`、型は列定義から取得した `UUID!` になります。オブジェクトのほか、`returns: invoices.amount` や `returns: [invoices.amount]` のように単一の値や配列にも使えます。
 
 | Drizzle の列 | GraphQL の型 |
 |---|---|
@@ -58,7 +58,7 @@ export default defineConfig({
 | `date` | `Date` |
 | `timestamp` | `String` |
 
-- `NOT NULL` の列には、既定値があっても `!` が付きます。`nullable(f.id)` は元の `f.id` を変えずに `"UUID!"` から `"UUID"` を返します。すでに任意の型ならそのまま返します。
+- `NOT NULL` の列には、既定値があっても `!` が付きます。`nullable(invoices.id)` は元の列を変えずに `"UUID"` を返します。`nullable("UUID!")` も同じ結果です。すでに任意の型ならそのまま返します。
 - 型を取得しても値は変換されません。`timestamp` を `Date` オブジェクトで取得した場合は、[請求書承認の例](https://github.com/felix-platform/felix-sample-app/blob/main/apps/api/src/resolvers/approveInvoice.ts) のように `toISOString()` で返します。
 - `jsonb` など未対応の列があっても、ほかの列は利用できます。未対応の列を参照すると TypeScript で検出でき、実行時にもエラーになります。計算結果や成否など、列に対応しない項目は型を直接指定します。
 
@@ -67,18 +67,11 @@ export default defineConfig({
 テーブルの取得や関連の参照には PostGraphile が生成する Query を使えます。集計などの読み取り処理は `engine.resolvers` に含まれるファイルで `defineQuery` を default export します。たとえば顧客別の請求件数と合計金額を返す場合は、`apps/api/src/resolvers/invoiceStats.ts` を追加します。
 
 ```ts
-import {
-  agg,
-  defineQuery,
-  defineSelection,
-  fieldsOf,
-  nullable,
-} from "@felix/sdk";
+import { agg, defineQuery, defineSelection, nullable } from "@felix/sdk";
 import { eq, isNotNull } from "drizzle-orm";
 import { customers } from "../db/customers.ts";
 import { invoices } from "../db/invoices.ts";
 
-const f = fieldsOf(customers);
 const stats = defineSelection({
   customerId: customers.id,
   invoiceCount: agg.count(invoices.id),
@@ -92,7 +85,7 @@ const stats = defineSelection({
 export default defineQuery({
   name: "invoiceStats",
   table: "customers",
-  input: { customerId: nullable(f.id) },
+  input: { customerId: nullable(stats.types.customerId) },
   returns: [stats.types],
   async resolve({ customerId }, { db }) {
     return db
@@ -114,7 +107,7 @@ export default defineQuery({
 | `agg.sumText(column)` | `String!` | 数値列の合計を文字列で返す。合計対象がない場合は `"0"` |
 | `agg.sumText(column, { filter })` | `String!` | 指定した Drizzle の条件に合う行だけを合計。他の集計項目は影響を受けない |
 
-直接指定した列の型は `fieldsOf` と同様に列定義から取得します。任意の SQL 式や独自の計算を使う場合は、従来どおり `returns` を明示できます。
+`stats.types.customerId` は `customers.id` に対応する `"UUID!"` です。入力では `nullable` で必須指定を外します。任意の SQL 式や独自の計算を使う場合は、従来どおり `returns` を明示できます。
 
 全項目が任意の場合、一覧では `input` を省略できます。詳細では同じ Query に顧客 ID を渡します。`felix codegen` で以下の操作からクライアントの型を生成できます。
 
@@ -147,17 +140,15 @@ query CustomerInvoiceStats($customerId: UUID!) {
 `engine.resolvers` に含まれるファイルで `defineMutation` を default export します。以下は顧客の連絡先を更新する例です。
 
 ```ts
-import { defineMutation, fieldsOf, nullable } from "@felix/sdk";
+import { defineMutation, nullable } from "@felix/sdk";
 import { eq } from "drizzle-orm";
 import { customers } from "../db/customers.ts";
-
-const f = fieldsOf(customers);
 
 export default defineMutation({
   name: "changeContact",
   table: "customers",
-  input: { id: f.id, contact: f.contact },
-  returns: { changed: "Boolean!", rowId: nullable(f.id) },
+  input: { id: customers.id, contact: customers.contact },
+  returns: { changed: "Boolean!", rowId: nullable(customers.id) },
   onForbidden: () => ({ changed: false, rowId: null }),
   async resolve(input, ctx) {
     const [row] = await ctx.db
@@ -288,7 +279,7 @@ packages/
 │   ├── workerDb.ts                 # Worker の DB 接続を管理し、読み取り専用トランザクションで RLS を適用する
 │   ├── moduleDiscovery.ts          # 設定のパスパターンに一致するファイルを重複なく列挙する
 │   ├── resolver.ts                 # Query と Mutation の GraphQL 入出力型と実行ユーザーの取得を共通化する
-│   ├── fields.ts                   # fieldsOf で Drizzle の列を GraphQL 型に変換し、nullable で必須指定を外す
+│   ├── fields.ts                   # Drizzle の列を GraphQL 型に変換し、nullable で必須指定を外す
 │   ├── selection.ts                # defineSelection と agg で Drizzle の取得項目と GraphQL の戻り値をまとめて定義する
 │   ├── query.ts                    # 読み取り専用の Query と返却型を登録する
 │   ├── mutation.ts                 # Mutation を登録し、同じトランザクションの db・user・enqueue を渡す

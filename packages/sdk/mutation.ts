@@ -60,7 +60,7 @@ export function defineMutation<const I extends Input, const R extends Output>({
     if (!resource) throw Error("Unknown GraphQL resource " + table);
     return {
       typeDefs: `
-        input ${inputType} { ${fields} }
+        input ${inputType} { ${fields.sdl} }
         ${resultDefinition}
         extend type Mutation { ${name}(input: ${inputType}!): ${resultType} }
       `,
