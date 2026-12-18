@@ -119,7 +119,7 @@ export function defineConfig(config: Config) {
     webDir,
     async migrateDbos() {
       if (!config.worker) return;
-      const { migrateDbos } = await import("./migrateDbos.js");
+      const { migrateDbos } = await import("./dbos.js");
       await migrateDbos(connectionString, config.engine.role);
     },
     async authTables(cwd: string) {
