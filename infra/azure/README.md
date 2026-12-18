@@ -41,10 +41,6 @@ output "deployment" {
 
 `<commit>` は基盤、移行ジョブ、アプリの3か所で同じコミットに固定する。`environment` は `staging` または `production`。環境別にネットワーク帯域とサブスクリプションを選択する。リソース名には環境名を付ける。DB バックアップは staging で7日、production で35日保持する。DB とファイル共有には誤削除防止を設定している。サイジング、冗長化、復旧方針、監視通知は運用要件に合わせて設計する。
 
-## 分割前の構成から更新する場合
-
-既存のバックエンド、state のキー、呼び出し側の `module` 名は維持する。移行ジョブの参照先は `//infra/azure/modules/container-app-job`、アプリは `//infra/azure/modules/container-apps` に変更する。各段階で `terraform init` を再実行する。基盤内で移動したリソースの旧アドレスは [moved.tf](moved.tf) に対応付けている。適用前に環境ごとの `terraform plan` で移動先を確認し、意図しない削除や再作成があれば適用を止める。
-
 ## イメージと権限の契約
 
 - 各環境の ACR に `web`、`backend` を登録し、`sha256:` で始まるダイジェストを渡す。Web は 8080 番で配信し、`/auth/*` と `/graphql` を API に中継する。`/auth/me` が未ログインでも HTTP 200 を返すと準備完了になる。
