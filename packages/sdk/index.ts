@@ -1,7 +1,7 @@
 export { transactionDb } from "../engine/index.js";
 export { definePermissions } from "./permissions.js";
 import { loadPermissions } from "./permissions.js";
-import "./grafastContext.js";
+import "./dbos.js";
 import { DBOSClient } from "@dbos-inc/dbos-sdk";
 import { findModuleFiles } from "./moduleDiscovery.js";
 import type { WorkerConfig } from "./worker.js";

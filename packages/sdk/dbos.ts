@@ -1,5 +1,14 @@
-import { DBOS } from "@dbos-inc/dbos-sdk";
+import "postgraphile/adaptors/pg";
+import { DBOS, type DBOSClient } from "@dbos-inc/dbos-sdk";
 import { Client } from "pg";
+
+declare global {
+  namespace Grafast {
+    interface Context {
+      dbos?: DBOSClient;
+    }
+  }
+}
 
 export async function migrateDbos(connectionString: string, role: string) {
   if (!/^[a-z_][a-z0-9_]{0,62}$/.test(role))
