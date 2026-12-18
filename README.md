@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.15.0/felix-sdk-0.15.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.16.0/felix-sdk-0.16.0.tgz
 npx felix --help
 ```
 
@@ -67,57 +67,42 @@ export default defineConfig({
 テーブルの取得や関連の参照には PostGraphile が生成する Query を使えます。集計などの読み取り処理は `engine.resolvers` に含まれるファイルで `defineQuery` を default export します。たとえば顧客別の請求件数と合計金額を返す場合は、`apps/api/src/resolvers/invoiceStats.ts` を追加します。
 
 ```ts
-import { defineQuery, nullable, typedSql } from "@felix/sdk";
-import { count, eq, isNotNull, sql, sum } from "drizzle-orm";
+import { defineQuery, nullable } from "@felix/sdk";
+import { count, eq, sum } from "drizzle-orm";
 import { customers } from "../db/customers.ts";
 import { invoices } from "../db/invoices.ts";
-
-const total = sum(invoices.amount);
-const approved = isNotNull(invoices.approvedAt);
-const stats = {
-  customerId: customers.id,
-  invoiceCount: typedSql(count(invoices.id), "Int!"),
-  approvedCount: typedSql(count(invoices.approvedAt), "Int!"),
-  totalYen: typedSql(sql`coalesce(${total}, 0)::text`, "String!"),
-  approvedYen: typedSql(
-    sql`coalesce(${total} filter (where ${approved}), 0)::text`,
-    "String!",
-  ),
-};
 
 export default defineQuery({
   name: "invoiceStats",
   table: "customers",
   input: { customerId: nullable(customers.id) },
-  returns: [stats],
+  returns: [
+    {
+      customerId: customers.id,
+      invoiceCount: "Int!",
+      totalYen: "String!",
+    },
+  ],
   async resolve({ customerId }, { db }) {
-    return db
-      .select(stats)
+    const rows = await db
+      .select({
+        customerId: customers.id,
+        invoiceCount: count(invoices.id),
+        totalYen: sum(invoices.amount),
+      })
       .from(customers)
       .leftJoin(invoices, eq(invoices.customerId, customers.id))
       .where(customerId == null ? undefined : eq(customers.id, customerId))
       .groupBy(customers.id);
+
+    return rows.map((row) => ({ ...row, totalYen: row.totalYen ?? "0" }));
   },
 });
 ```
 
-Drizzle の列と SQL 式を `stats` にまとめ、同じオブジェクトを `select(stats)` と `returns: [stats]` に渡します。上の例では `count(invoices.id)` で請求書がない顧客も 0 件として扱います。金額は `coalesce(..., 0)::text` で、対象がない場合も `"0"` を返します。`filter` は承認済みの金額だけに適用します。
+集計式は Drizzle の `select` に書き、集計結果の GraphQL 型は `returns` で指定します。`customerId` のような列には Drizzle の列定義をそのまま使えます。
 
-### SQL 式に GraphQL の型を指定する
-
-`typedSql(式, 型)` は Drizzle の SQL 式に GraphQL の型を付けます。`defineQuery` と `defineMutation` の `returns` に、単一の値、オブジェクトの項目、配列の要素として指定できます。入力には使えません。
-
-| 式 | 戻り値 |
-|---|---|
-| `typedSql(count(invoices.id), "Int!")` | 請求件数 |
-| `typedSql(sum(invoices.amount), "String")` | 合計金額。対象がなければ `null` |
-| `typedSql(avg(invoices.amount), "String")` | 平均金額。対象がなければ `null` |
-| `typedSql(max(invoices.amount), "Int")` | 最高金額。対象がなければ `null` |
-| `typedSql(min(invoices.amount), "Int")` | 最低金額。対象がなければ `null` |
-
-集計関数は `drizzle-orm` からインポートします。独自の式にも `Boolean`、`Int`、`Float`、`String`、`UUID`、`Date` を指定できます。末尾の `!` は必須を表します。
-
-Drizzle の結果型が分かる場合、TypeScript が型と NULL 許容性を検査します。たとえば `sum(invoices.amount)` は `string | null` なので、そのまま `"String!"` を指定するとエラーになります。`SQL<unknown>` では指定した型を使います。`typedSql` 自体は値を変換しないため、実際に返る値が合うように SQL のキャストや Drizzle の `mapWith()` を使ってください。
+請求書がない顧客では `count(invoices.id)` が 0、`sum(invoices.amount)` が `null` になります。上の例では合計を `"0"` に置き換えて返すため、`totalYen` は `"String!"` です。承認状態ごとの内訳も返す場合は、[顧客管理サンプルの invoiceStats.ts](https://github.com/felix-platform/felix-sample-app/blob/main/apps/api/src/resolvers/invoiceStats.ts) を参照してください。
 
 全項目が任意の場合、一覧では `input` を省略できます。詳細では同じ Query に顧客 ID を渡します。`felix codegen` で以下の操作からクライアントの型を生成できます。
 
@@ -274,7 +259,7 @@ export default defineSchedule({
 
 ## SDK の開発
 
-3つのモジュールをまとめて `@felix/sdk` として配布します。アプリからは `defineConfig`、`definePermissions`、`defineQuery`、`defineMutation`、`defineWorkflow`、`defineSchedule`、`createDrizzle` をインポートできます。
+3つのモジュールをまとめて `@felix/sdk` として配布します。アプリからは `defineConfig`、`definePermissions`、`defineQuery`、`defineMutation`、`defineWorkflow`、`defineSchedule`、`createDrizzle`、`nullable` をインポートできます。
 
 ### ディレクトリ構成と各ファイルの役割
 
@@ -289,7 +274,7 @@ packages/
 │   ├── workerDb.ts                 # Worker の DB 接続を管理し、読み取り専用トランザクションで RLS を適用する
 │   ├── moduleDiscovery.ts          # 設定のパスパターンに一致するファイルを重複なく列挙する
 │   ├── resolver.ts                 # Query と Mutation の GraphQL 入出力型と実行ユーザーの取得を共通化する
-│   ├── fields.ts                   # Drizzle の列と typedSql の型を解決し、nullable で必須指定を外す
+│   ├── fields.ts                   # Drizzle の列から GraphQL の型を取得し、nullable で必須指定を外す
 │   ├── query.ts                    # 読み取り専用の Query と返却型を登録する
 │   ├── mutation.ts                 # Mutation を登録し、同じトランザクションの db・user・enqueue を渡す
 │   ├── permissions.ts              # 共通の権限定義から RLS ポリシーと操作可否の判定条件を作る

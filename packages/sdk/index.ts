@@ -1,5 +1,5 @@
 export { defineQuery } from "./query.js";
-export { nullable, typedSql } from "./fields.js";
+export { nullable } from "./fields.js";
 export { defineWorkflow } from "./workflow.js";
 export { defineSchedule } from "./schedule.js";
 export { defineMutation } from "./mutation.js";

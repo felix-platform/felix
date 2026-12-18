@@ -40,5 +40,5 @@ jobs:
           app=$(mktemp -d)
           npm install --prefix "$app" "$PWD/$archive"
           cd "$app"
-          node --input-type=module -e 'import { defineConfig, definePermissions, defineMutation, defineQuery, typedSql, defineWorkflow, defineSchedule, createDrizzle, nullable } from "@felix/sdk"'
+          node --input-type=module -e 'import { defineConfig, definePermissions, defineMutation, defineQuery, defineWorkflow, defineSchedule, createDrizzle, nullable } from "@felix/sdk"'
           node_modules/.bin/felix --help

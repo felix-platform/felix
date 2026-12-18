@@ -1,22 +1,15 @@
-import { is, SQL } from "drizzle-orm";
+import { is } from "drizzle-orm";
 import { PgColumn } from "drizzle-orm/pg-core";
 import { assertName } from "graphql";
 import {
   fieldType,
-  sqlFieldType,
   type ScalarValue,
-  type TypedSql,
   type Field,
   type FieldType,
   type Scalar,
 } from "./fields.js";
 
-type OutputField = Field | TypedSql;
-type Value<F extends OutputField> = F extends TypedSql
-  ? ScalarValue<F["graphqlType"]>
-  : F extends Field
-    ? ScalarValue<FieldType<F>>
-    : never;
+type Value<F extends Field> = ScalarValue<FieldType<F>>;
 
 export type Input = Record<string, Field>;
 export type Args<I extends Input> = {
@@ -29,20 +22,15 @@ export type Args<I extends Input> = {
   >;
 };
 
-type OutputObject = Record<string, OutputField>;
-type Item = OutputField | OutputObject;
+type Item = Field | Input;
 export type Output = Item | readonly [Item];
 export type Result<R extends Output> = R extends readonly [infer T extends Item]
   ? readonly Result<T>[]
-  : R extends OutputField
+  : R extends Field
     ? Value<R>
-    : R extends OutputObject
+    : R extends Input
       ? { [K in keyof R]: Value<R[K]> }
       : never;
-
-function outputFieldType(field: OutputField, key?: string) {
-  return is(field, SQL) ? sqlFieldType(field, key) : fieldType(field, key);
-}
 
 export function resolverTypes(name: string, returns: Output) {
   assertName(name);
@@ -51,11 +39,10 @@ export function resolverTypes(name: string, returns: Output) {
   if (list && returns.length !== 1)
     throw Error("Expected one list item type for " + name);
   const item: Item = list ? returns[0] : returns;
-  const scalar =
-    typeof item === "string" || is(item, PgColumn) || is(item, SQL);
-  const fields = scalar ? null : describeFields(item, outputFieldType).sdl;
+  const scalar = typeof item === "string" || is(item, PgColumn);
+  const fields = scalar ? null : fieldDefinitions(item).sdl;
   if (fields === "") throw Error("Empty result type for " + name);
-  const type = scalar ? outputFieldType(item) : prefix + "Result!";
+  const type = scalar ? fieldType(item) : prefix + "Result!";
   return {
     inputType: prefix + "Input",
     resultType: list ? `[${type}]!` : type,
@@ -64,16 +51,9 @@ export function resolverTypes(name: string, returns: Output) {
 }
 
 export function fieldDefinitions(fields: Input) {
-  return describeFields(fields, fieldType);
-}
-
-function describeFields<T>(
-  fields: Record<string, T>,
-  getType: (field: T, key: string) => string,
-) {
   const entries = Object.entries(fields).map(([key, field]) => [
     assertName(key),
-    getType(field, key),
+    fieldType(field, key),
   ]);
   return {
     sdl: entries.map(([key, type]) => key + ": " + type).join("\n"),

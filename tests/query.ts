@@ -5,7 +5,7 @@ import { avg, count, eq, gte, max, min, sql, sum } from "drizzle-orm";
 import { integer, pgSchema, text } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import { Client } from "pg";
-import { defineMutation, defineQuery, nullable, typedSql } from "@felix/sdk";
+import { defineMutation, defineQuery, nullable } from "@felix/sdk";
 import { createEngine, startServer } from "../dist/engine/index.js";
 
 const connectionString = process.env.FELIX_TEST_DATABASE_URL;
@@ -19,27 +19,32 @@ const invoices = pgSchema(schema).table("invoices", {
   amount: integer().notNull(),
 });
 const totals = {
-  count: typedSql(count(), "Int!"),
-  total: typedSql(sql`coalesce(${sum(invoices.amount)}, 0)::text`, "String!"),
-  filtered: typedSql(
-    sql`coalesce(${sum(invoices.amount)} filter (where ${eq(invoices.amount, 20)}), 0)::text`,
-    "String!",
-  ),
-  average: typedSql(avg(invoices.amount), "String"),
-  highest: typedSql(max(invoices.amount), "Int"),
-  lowest: typedSql(min(invoices.amount), "Int"),
-  rawTotal: typedSql(sum(invoices.amount), "String"),
-  hasRows: typedSql(sql<boolean>`count(*) > 0`, "Boolean!"),
-  decoded: typedSql(
-    sql`count(*)`.mapWith((v) => Number(v) * 2),
-    "Int!",
-  ),
+  count: count(),
+  total: sql<string>`coalesce(${sum(invoices.amount)}, 0)::text`,
+  filtered: sql<string>`coalesce(${sum(invoices.amount)} filter (where ${eq(invoices.amount, 20)}), 0)::text`,
+  average: avg(invoices.amount),
+  highest: max(invoices.amount),
+  lowest: min(invoices.amount),
+  rawTotal: sum(invoices.amount),
+  hasRows: sql<boolean>`count(*) > 0`,
+  decoded: sql`count(*)`.mapWith((v) => Number(v) * 2),
 };
+const totalFields = {
+  count: "Int!",
+  total: "String!",
+  filtered: "String!",
+  average: "String",
+  highest: "Int",
+  lowest: "Int",
+  rawTotal: "String",
+  hasRows: "Boolean!",
+  decoded: "Int!",
+} as const;
 
 defineQuery({
   name: "invalidResult",
   table: "invoices",
-  returns: { count: totals.count },
+  returns: { count: "Int!" },
   // @ts-expect-error GraphQL Int requires a number.
   async resolve() {
     return { count: "1" };
@@ -51,7 +56,7 @@ const stats = defineQuery({
   table: "invoices",
   input: { min: invoices.amount, label: "String" },
   returns: {
-    ...totals,
+    ...totalFields,
     label: "String",
     user: "String!",
     role: "String!",
@@ -77,7 +82,7 @@ const byOwner = { owner: invoices.owner, ...totals };
 const grouped = defineQuery({
   name: "totalsByOwner",
   table: "invoices",
-  returns: [byOwner],
+  returns: [{ owner: invoices.owner, ...totalFields }],
   async resolve(_, { db }) {
     return db.select(byOwner).from(invoices).groupBy(invoices.owner);
   },
@@ -87,7 +92,7 @@ const countAbove = defineMutation({
   name: "countAbove",
   table: "invoices",
   input: { min: invoices.amount },
-  returns: totals.count,
+  returns: "Int!",
   async resolve({ min }, { db }) {
     const [row] = await db
       .select({ count: totals.count })
@@ -101,8 +106,8 @@ defineMutation({
   name: "invalidSum",
   table: "invoices",
   input: { id: invoices.id },
-  returns: [totals.total],
-  // @ts-expect-error The declared SQL result must contain strings.
+  returns: ["String!"],
+  // @ts-expect-error The declared GraphQL list requires strings.
   async resolve() {
     return [1];
   },
