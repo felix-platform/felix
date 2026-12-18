@@ -2,6 +2,8 @@
 
 PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客管理サンプル](https://github.com/felix-platform/felix-sample-app) で、顧客と請求書の定義から GraphQL API を起動する例を確認できます。
 
+Azure で動かす場合は [Terraform 共通モジュール](infra/azure) を使います。ステージングと本番で基盤、DB、シークレット、リリース用の state を分離します。
+
 ## アプリに導入する
 
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
