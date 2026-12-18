@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { eq, gte } from "drizzle-orm";
+import { avg, count, eq, gte, max, min, sql, sum } from "drizzle-orm";
 import { integer, pgSchema, text } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import { Client } from "pg";
-import { agg, defineMutation, defineQuery, nullable } from "@felix/sdk";
+import { defineMutation, defineQuery, nullable, typedSql } from "@felix/sdk";
 import { createEngine, startServer } from "../dist/engine/index.js";
 
 const connectionString = process.env.FELIX_TEST_DATABASE_URL;
@@ -19,9 +19,21 @@ const invoices = pgSchema(schema).table("invoices", {
   amount: integer().notNull(),
 });
 const totals = {
-  count: agg.count(),
-  total: agg.sumText(invoices.amount),
-  filtered: agg.sumText(invoices.amount, { filter: eq(invoices.amount, 20) }),
+  count: typedSql(count(), "Int!"),
+  total: typedSql(sql`coalesce(${sum(invoices.amount)}, 0)::text`, "String!"),
+  filtered: typedSql(
+    sql`coalesce(${sum(invoices.amount)} filter (where ${eq(invoices.amount, 20)}), 0)::text`,
+    "String!",
+  ),
+  average: typedSql(avg(invoices.amount), "String"),
+  highest: typedSql(max(invoices.amount), "Int"),
+  lowest: typedSql(min(invoices.amount), "Int"),
+  rawTotal: typedSql(sum(invoices.amount), "String"),
+  hasRows: typedSql(sql<boolean>`count(*) > 0`, "Boolean!"),
+  decoded: typedSql(
+    sql`count(*)`.mapWith((v) => Number(v) * 2),
+    "Int!",
+  ),
 };
 
 defineQuery({
@@ -90,7 +102,7 @@ defineMutation({
   table: "invoices",
   input: { id: invoices.id },
   returns: [totals.total],
-  // @ts-expect-error sumText returns strings even for integer columns.
+  // @ts-expect-error The declared SQL result must contain strings.
   async resolve() {
     return [1];
   },
@@ -348,6 +360,32 @@ try {
             { owner: "a", count: 2, total: "30", filtered: "20" },
           ],
         },
+      });
+      const sqlResults = await request(
+        "a",
+        `{
+        populated: invoiceStats(input: {min:0}) { average highest lowest rawTotal hasRows decoded }
+        empty: invoiceStats(input: {min:100}) { average highest lowest rawTotal hasRows decoded }
+      }`,
+      );
+      const { data: sqlData, errors: sqlErrors } = await sqlResults.json();
+      assert.equal(sqlErrors, undefined);
+      assert.match(sqlData.populated.average, /^15(?:\.0+)?$/);
+      assert.deepEqual(sqlData.populated, {
+        average: sqlData.populated.average,
+        highest: 20,
+        lowest: 10,
+        rawTotal: "30",
+        hasRows: true,
+        decoded: 4,
+      });
+      assert.deepEqual(sqlData.empty, {
+        average: null,
+        highest: null,
+        lowest: null,
+        rawTotal: null,
+        hasRows: false,
+        decoded: 0,
       });
       const scalarCount = await request(
         "a",

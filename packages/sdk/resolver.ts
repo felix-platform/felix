@@ -1,21 +1,18 @@
 import { is, SQL } from "drizzle-orm";
 import { PgColumn } from "drizzle-orm/pg-core";
 import { assertName } from "graphql";
-import type { Aggregate } from "./aggregates.js";
 import {
   fieldType,
+  sqlFieldType,
+  type ScalarValue,
+  type TypedSql,
   type Field,
   type FieldType,
   type Scalar,
 } from "./fields.js";
 
-type ScalarValue<F> = F extends `${infer S extends keyof Scalar}!`
-  ? Scalar[S]
-  : F extends keyof Scalar
-    ? Scalar[F] | null
-    : never;
-type OutputField = Field | Aggregate;
-type Value<F extends OutputField> = F extends Aggregate
+type OutputField = Field | TypedSql;
+type Value<F extends OutputField> = F extends TypedSql
   ? ScalarValue<F["graphqlType"]>
   : F extends Field
     ? ScalarValue<FieldType<F>>
@@ -44,10 +41,7 @@ export type Result<R extends Output> = R extends readonly [infer T extends Item]
       : never;
 
 function outputFieldType(field: OutputField, key?: string) {
-  if (!is(field, SQL)) return fieldType(field, key);
-  if (field.graphqlType === "Int!" || field.graphqlType === "String!")
-    return field.graphqlType;
-  throw Error("Expected a Felix aggregate" + (key ? " for " + key : ""));
+  return is(field, SQL) ? sqlFieldType(field, key) : fieldType(field, key);
 }
 
 export function resolverTypes(name: string, returns: Output) {

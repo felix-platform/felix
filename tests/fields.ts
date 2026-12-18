@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { getTableColumns, isNotNull, sql } from "drizzle-orm";
+import { avg, count, getTableColumns, max, min, sql, sum } from "drizzle-orm";
 import {
   boolean,
   char,
@@ -17,7 +17,7 @@ import {
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
-import { agg, defineQuery, nullable } from "@felix/sdk";
+import { defineQuery, nullable, typedSql } from "@felix/sdk";
 import { resolverTypes } from "../dist/sdk/resolver.js";
 import type { FieldType } from "../dist/sdk/fields.js";
 
@@ -144,23 +144,36 @@ assert.throws(
   /PgJsonb.*crm\.mixed\.meta/,
 );
 
+const countExpr = count(invoices.id);
 const stats = {
   customer: invoices.customerId,
   reviewer: invoices.approvedBy,
-  count: agg.count(invoices.id),
-  approved: agg.count(invoices.approvedAt),
-  total: agg.sumText(invoices.amount),
-  paid: agg.sumText(invoices.amount, {
-    filter: isNotNull(invoices.approvedAt),
-  }),
+  count: typedSql(countExpr, "Int!"),
+  approved: typedSql(count(invoices.approvedAt), "Int!"),
+  total: typedSql(sum(invoices.amount), "String"),
+  average: typedSql(avg(invoices.amount), "String"),
+  highest: typedSql(max(invoices.amount), "Int"),
+  lowest: typedSql(min(invoices.amount), "Int"),
+  paid: typedSql(sql`coalesce(${sum(invoices.amount)}, 0)::text`, "String!"),
+  ratio: typedSql(sql<number>`1.5::float8`, "Float!"),
+  active: typedSql(sql<boolean>`true`, "Boolean!"),
+  row: typedSql(sql<string>`${invoices.id}`, "UUID!"),
+  day: typedSql(sql<string>`${invoices.issuedOn}`, "Date!"),
 };
 const expectedTypes = {
   customer: "UUID!",
   reviewer: "String",
   count: "Int!",
   approved: "Int!",
-  total: "String!",
+  total: "String",
+  average: "String",
+  highest: "Int",
+  lowest: "Int",
   paid: "String!",
+  ratio: "Float!",
+  active: "Boolean!",
+  row: "UUID!",
+  day: "Date!",
 } as const;
 assert.deepEqual(resolverTypes("test", [stats]), {
   inputType: "TestInput",
@@ -168,25 +181,45 @@ assert.deepEqual(resolverTypes("test", [stats]), {
   resultDefinition: resultDefinition(expectedTypes),
 });
 assert.equal(resolverTypes("test", stats.count).resultType, "Int!");
-assert.equal(resolverTypes("test", [stats.total]).resultType, "[String!]!");
-// @ts-expect-error A sum requires a numeric column.
-agg.sumText(invoices.title);
+assert.equal(resolverTypes("test", [stats.total]).resultType, "[String]!");
+assert.equal(typedSql(countExpr, "Int").graphqlType, "Int");
+assert.equal(stats.count.graphqlType, "Int!");
+assert.equal("graphqlType" in countExpr, false);
+const originalLength = countExpr.queryChunks.length;
+typedSql(countExpr, "Int!").append(sql` + 1`);
+assert.equal(countExpr.queryChunks.length, originalLength);
+// @ts-expect-error Count returns a number.
+typedSql(count(invoices.id), "String!");
+// @ts-expect-error A sum can be null without COALESCE.
+typedSql(sum(invoices.amount), "String!");
+// @ts-expect-error An integer column produces a numeric maximum.
+typedSql(max(invoices.amount), "String");
+assert.throws(
+  // @ts-expect-error Invalid GraphQL scalar.
+  () => typedSql(count(), "Integer!"),
+  /Unsupported GraphQL scalar/,
+);
+assert.throws(
+  // @ts-expect-error Columns can be used directly but are not SQL expressions.
+  () => typedSql(invoices.id, "UUID!"),
+  /Drizzle SQL/,
+);
 assert.throws(
   // @ts-expect-error A plain SQL expression has no GraphQL field type.
   () => resolverTypes("test", { missing: sql`1` }),
-  /aggregate.*missing/,
+  /typedSql.*missing/,
 );
 assert.throws(
   // @ts-expect-error A bare SQL expression is not a scalar result.
   () => resolverTypes("test", sql<number>`1`),
-  /aggregate/,
+  /typedSql/,
 );
 assert.throws(
   () =>
     defineQuery({
       name: "invalidInput",
       table: "invoices",
-      // @ts-expect-error Aggregate expressions are output-only.
+      // @ts-expect-error Typed SQL expressions are output-only.
       input: { count: stats.count },
       returns: "Int!",
       async resolve() {

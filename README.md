@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.14.0/felix-sdk-0.14.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.15.0/felix-sdk-0.15.0.tgz
 npx felix --help
 ```
 
@@ -67,19 +67,22 @@ export default defineConfig({
 テーブルの取得や関連の参照には PostGraphile が生成する Query を使えます。集計などの読み取り処理は `engine.resolvers` に含まれるファイルで `defineQuery` を default export します。たとえば顧客別の請求件数と合計金額を返す場合は、`apps/api/src/resolvers/invoiceStats.ts` を追加します。
 
 ```ts
-import { agg, defineQuery, nullable } from "@felix/sdk";
-import { eq, isNotNull } from "drizzle-orm";
+import { defineQuery, nullable, typedSql } from "@felix/sdk";
+import { count, eq, isNotNull, sql, sum } from "drizzle-orm";
 import { customers } from "../db/customers.ts";
 import { invoices } from "../db/invoices.ts";
 
+const total = sum(invoices.amount);
+const approved = isNotNull(invoices.approvedAt);
 const stats = {
   customerId: customers.id,
-  invoiceCount: agg.count(invoices.id),
-  approvedCount: agg.count(invoices.approvedAt),
-  totalYen: agg.sumText(invoices.amount),
-  approvedYen: agg.sumText(invoices.amount, {
-    filter: isNotNull(invoices.approvedAt),
-  }),
+  invoiceCount: typedSql(count(invoices.id), "Int!"),
+  approvedCount: typedSql(count(invoices.approvedAt), "Int!"),
+  totalYen: typedSql(sql`coalesce(${total}, 0)::text`, "String!"),
+  approvedYen: typedSql(
+    sql`coalesce(${total} filter (where ${approved}), 0)::text`,
+    "String!",
+  ),
 };
 
 export default defineQuery({
@@ -98,16 +101,23 @@ export default defineQuery({
 });
 ```
 
-Drizzle の列と集計式を `stats` にまとめ、同じオブジェクトを `select(stats)` と `returns: [stats]` に渡します。SDK は列の定義と集計式から GraphQL の型を取得します。結合・絞り込み・グループ化は通常の Drizzle で記述します。
+Drizzle の列と SQL 式を `stats` にまとめ、同じオブジェクトを `select(stats)` と `returns: [stats]` に渡します。上の例では `count(invoices.id)` で請求書がない顧客も 0 件として扱います。金額は `coalesce(..., 0)::text` で、対象がない場合も `"0"` を返します。`filter` は承認済みの金額だけに適用します。
 
-| 集計式 | GraphQL | 返す値 |
-|---|---|---|
-| `agg.count(column)` | `Int!` | 列が NULL でない行数。左外部結合では請求書の ID を数えると、明細がない顧客は 0 件になる |
-| `agg.count()` | `Int!` | 結合結果の全行数 |
-| `agg.sumText(column)` | `String!` | 数値列の合計を文字列で返す。合計対象がない場合は `"0"` |
-| `agg.sumText(column, { filter })` | `String!` | 指定した Drizzle の条件に合う行だけを合計。他の集計項目は影響を受けない |
+### SQL 式に GraphQL の型を指定する
 
-`defineQuery` と `defineMutation` の `returns` には、上の例のような配列、オブジェクト、単一の集計式（`returns: agg.count()` など）を指定できます。集計式は出力専用です。通常の SQL 式や独自の計算を使う場合は `returns` に対応する GraphQL の型を明記します。
+`typedSql(式, 型)` は Drizzle の SQL 式に GraphQL の型を付けます。`defineQuery` と `defineMutation` の `returns` に、単一の値、オブジェクトの項目、配列の要素として指定できます。入力には使えません。
+
+| 式 | 戻り値 |
+|---|---|
+| `typedSql(count(invoices.id), "Int!")` | 請求件数 |
+| `typedSql(sum(invoices.amount), "String")` | 合計金額。対象がなければ `null` |
+| `typedSql(avg(invoices.amount), "String")` | 平均金額。対象がなければ `null` |
+| `typedSql(max(invoices.amount), "Int")` | 最高金額。対象がなければ `null` |
+| `typedSql(min(invoices.amount), "Int")` | 最低金額。対象がなければ `null` |
+
+集計関数は `drizzle-orm` からインポートします。独自の式にも `Boolean`、`Int`、`Float`、`String`、`UUID`、`Date` を指定できます。末尾の `!` は必須を表します。
+
+Drizzle の結果型が分かる場合、TypeScript が型と NULL 許容性を検査します。たとえば `sum(invoices.amount)` は `string | null` なので、そのまま `"String!"` を指定するとエラーになります。`SQL<unknown>` では指定した型を使います。`typedSql` 自体は値を変換しないため、実際に返る値が合うように SQL のキャストや Drizzle の `mapWith()` を使ってください。
 
 全項目が任意の場合、一覧では `input` を省略できます。詳細では同じ Query に顧客 ID を渡します。`felix codegen` で以下の操作からクライアントの型を生成できます。
 
@@ -279,8 +289,7 @@ packages/
 │   ├── workerDb.ts                 # Worker の DB 接続を管理し、読み取り専用トランザクションで RLS を適用する
 │   ├── moduleDiscovery.ts          # 設定のパスパターンに一致するファイルを重複なく列挙する
 │   ├── resolver.ts                 # Query と Mutation の GraphQL 入出力型と実行ユーザーの取得を共通化する
-│   ├── fields.ts                   # Drizzle の列を GraphQL 型に変換し、nullable で必須指定を外す
-│   ├── aggregates.ts               # 件数と合計金額の Drizzle 集計式に GraphQL の型を付ける
+│   ├── fields.ts                   # Drizzle の列と typedSql の型を解決し、nullable で必須指定を外す
 │   ├── query.ts                    # 読み取り専用の Query と返却型を登録する
 │   ├── mutation.ts                 # Mutation を登録し、同じトランザクションの db・user・enqueue を渡す
 │   ├── permissions.ts              # 共通の権限定義から RLS ポリシーと操作可否の判定条件を作る
