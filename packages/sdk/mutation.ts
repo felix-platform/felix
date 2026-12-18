@@ -92,8 +92,8 @@ export function defineMutation<const I extends Input, R extends Field>({
                           await ctx.dbos.enqueueInTransaction(
                             tx.rawClient,
                             {
-                              workflowName: workflow.workflowName,
-                              queueName: workflow.queueName,
+                              workflowName: workflow.name,
+                              queueName: workflow.queue,
                               workflowID: workflow.workflowId?.(...args),
                             },
                             ...args,

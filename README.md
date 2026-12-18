@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.5.0/felix-sdk-0.5.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.6.0/felix-sdk-0.6.0.tgz
 npx felix --help
 ```
 
@@ -79,7 +79,7 @@ export default defineMutation({
 
 ## Workflow と Schedule
 
-`worker.workflows` に含まれるファイルで処理を定義します。Resolver から同じ定義を import し、`ctx.enqueue(workflow, ...args)` に渡します。引数は `run` から推論され、`workflow.workflowName` と `workflow.queueName` は登録時に SDK が読み取ります。重複を防ぐ場合は `workflowId` に引数から実行 ID を返す関数を指定します。DBOS への登録は Worker 起動時に行うため、外部接続などの初期化はモジュール直下で行わず、実行時に行います。
+`worker.workflows` に含まれるファイルで処理を定義します。Resolver から同じ定義を import し、`ctx.enqueue(workflow, ...args)` に渡します。引数は `run` から推論され、`workflow.name` と `workflow.queue` は登録時に SDK が読み取ります。重複を防ぐ場合は `workflowId` に引数から実行 ID を返す関数を指定します。DBOS への登録は Worker 起動時に行うため、外部接続などの初期化はモジュール直下で行わず、実行時に行います。
 
 ```ts
 import { defineWorkflow } from "@felix/sdk";
@@ -95,6 +95,22 @@ export const dailyReport = defineWorkflow({
 ```
 
 `ctx.step` の試行回数は既定で1回です。再試行する処理は同じ入力で複数回実行しても安全にしてください。子 Workflow は戻り値の関数を直接呼び出せます。
+
+Worker では `IDP_ISSUER` を設定します。`ctx.activeUserIds()` は同じ発行元の有効なユーザー ID を返します。`ctx.asUser` は実行時にユーザーとロールを照合し、`engine.role` で RLS を適用します。どちらも独立したステップなので `ctx.step` で囲む必要はありません。完了済みステップの復旧時は保存した結果を使います。
+
+```ts
+export const invoiceReport = defineWorkflow({
+  name: "invoiceReport",
+  queue: "reports",
+  async run(ctx, userId: string) {
+    return ctx.asUser(userId, summarize, { name: "summarizeInvoices", maxAttempts: 3 });
+  },
+});
+```
+
+`summarize` は読み取り専用の Drizzle トランザクションを受け取ります。ユーザー ID には認証済みの `ctx.user.id` や `ctx.activeUserIds()` の結果を使い、外部入力をそのまま渡さないでください。
+
+v0.6.0 では Workflow の設定を `name` と `queue` に統一しました。単独の `queueName` や `registerSchedules` の export は廃止しました。Schedule は `defineSchedule` を default export します。
 
 `worker.schedules` に含まれるファイルでは次のように登録します。Worker 起動時に対象 Workflow のキューが使われます。
 
@@ -122,6 +138,9 @@ packages/
 │   ├── index.ts                    # defineConfig の設定に従い、認証・API・Worker を組み立てる
 │   ├── cli.ts                      # felix コマンドで設定を読み、起動・移行・型生成を実行する
 │   ├── dbos.ts                     # DBOSClient の作成・破棄、DB 初期化、キュー登録権限の付与、ctx.dbos の型定義を担う
+│   ├── databaseAuth.ts             # API と Worker で有効ユーザーとロールの取得を共通化する
+│   ├── loadEngine.ts               # Resolver と権限定義を読み込み、エンジンの設定を組み立てる
+│   ├── workerDb.ts                 # Worker の DB 接続を管理し、読み取り専用トランザクションで RLS を適用する
 │   ├── moduleDiscovery.ts          # 設定のパスパターンに一致するファイルを重複なく列挙する
 │   ├── mutation.ts                 # Mutation の入力型を作り、同じトランザクションの db・user・enqueue を渡す
 │   ├── permissions.ts              # 共通の権限定義から RLS ポリシーと操作可否の判定条件を作る
