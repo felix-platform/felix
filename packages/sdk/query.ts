@@ -4,23 +4,13 @@ import { loadOneWithPgClient } from "postgraphile/@dataplan/pg";
 import { createDrizzle } from "../engine/drizzle.js";
 import {
   currentUser,
-  typePrefix,
+  resolverTypes,
   fieldDefinitions,
-  type Field,
+  type Output,
   type Input,
   type Args,
-  type Value,
+  type Result,
 } from "./resolver.js";
-
-type Item = Field | Input;
-type Output = Item | readonly [Item];
-type Result<R extends Output> = R extends readonly [infer T extends Item]
-  ? readonly Result<T>[]
-  : R extends Field
-    ? Value<R>
-    : R extends Input
-      ? { [K in keyof R]: Value<R[K]> }
-      : never;
 
 type QueryContext = {
   db: Pick<
@@ -46,27 +36,25 @@ export function defineQuery<
   returns: R;
   resolve: (input: Args<I>, ctx: QueryContext) => Promise<Result<NoInfer<R>>>;
 }): GraphileConfig.Plugin {
-  const prefix = typePrefix(name);
+  const { inputType, resultType, resultDefinition } = resolverTypes(
+    name,
+    returns,
+  );
   const inputFields = input && fieldDefinitions(input);
   const required =
     input && Object.values(input).some((type) => type.endsWith("!"));
   const argument = inputFields
-    ? `(input: ${prefix}Input${required ? "!" : ""})`
+    ? `(input: ${inputType}${required ? "!" : ""})`
     : "";
-  const list = Array.isArray(returns);
-  const item: Item = list ? returns[0] : returns;
-  const fields = typeof item === "string" ? null : fieldDefinitions(item);
-  if (fields === "") throw Error("Empty result type for " + name);
-  const result = typeof item === "string" ? item : prefix + "Result!";
   return extendSchema(({ pgResources }) => {
     const resource = pgResources[table];
     if (!resource) throw Error("Unknown GraphQL resource " + table);
     return {
       typeDefs: `
-        ${inputFields ? `input ${prefix}Input { ${inputFields} }` : ""}
-        ${fields ? `type ${prefix}Result { ${fields} }` : ""}
+        ${inputFields ? `input ${inputType} { ${inputFields} }` : ""}
+        ${resultDefinition}
         extend type Query {
-          ${name}${argument}: ${list ? `[${result}]!` : result}
+          ${name}${argument}: ${resultType}
         }
       `,
       objects: {

@@ -5,12 +5,12 @@ import { sideEffectWithPgClient } from "postgraphile/@dataplan/pg";
 import { createDrizzle } from "../engine/drizzle.js";
 import {
   currentUser,
-  typePrefix,
+  resolverTypes,
   fieldDefinitions,
-  type Field,
+  type Output,
   type Input,
   type Args,
-  type Value,
+  type Result,
 } from "./resolver.js";
 
 type MutationContext = {
@@ -32,7 +32,7 @@ function isForbidden(error: unknown) {
   );
 }
 
-export function defineMutation<const I extends Input, R extends Field>({
+export function defineMutation<const I extends Input, const R extends Output>({
   name,
   table,
   input,
@@ -44,18 +44,25 @@ export function defineMutation<const I extends Input, R extends Field>({
   table: string;
   input: I;
   returns: R;
-  resolve: (input: Args<I>, ctx: MutationContext) => Promise<Value<R>>;
-  onForbidden?: () => Value<R>;
+  resolve: (
+    input: Args<I>,
+    ctx: MutationContext,
+  ) => Promise<Result<NoInfer<R>>>;
+  onForbidden?: () => Result<NoInfer<R>>;
 }): GraphileConfig.Plugin {
-  const type = typePrefix(name) + "Input";
+  const { inputType, resultType, resultDefinition } = resolverTypes(
+    name,
+    returns,
+  );
   const fields = fieldDefinitions(input);
   return extendSchema(({ pgResources }) => {
     const resource = pgResources[table];
     if (!resource) throw Error("Unknown GraphQL resource " + table);
     return {
       typeDefs: `
-        input ${type} { ${fields} }
-        extend type Mutation { ${name}(input: ${type}!): ${returns} }
+        input ${inputType} { ${fields} }
+        ${resultDefinition}
+        extend type Mutation { ${name}(input: ${inputType}!): ${resultType} }
       `,
       objects: {
         Mutation: {

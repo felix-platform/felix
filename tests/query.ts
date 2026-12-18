@@ -101,6 +101,63 @@ const change = defineMutation({
   },
 });
 
+const revise = defineMutation({
+  name: "reviseInvoice",
+  table: "invoices",
+  input: { id: "Int!", amount: "Int!", owner: "String" },
+  returns: { changed: "Boolean!", amount: "Int" },
+  onForbidden: () => ({ changed: false, amount: null }),
+  async resolve({ id, amount, owner }, { db }) {
+    const [row] = await db
+      .update(invoices)
+      .set({ amount })
+      .where(eq(invoices.id, id))
+      .returning({ amount: invoices.amount });
+    if (owner != null)
+      await db.update(invoices).set({ owner }).where(eq(invoices.id, id));
+    return { changed: !!row, amount: row?.amount ?? null };
+  },
+});
+
+const batch = defineMutation({
+  name: "reviseAmounts",
+  table: "invoices",
+  input: { min: "Int!", amount: "Int!" },
+  returns: [{ id: "Int!", amount: "Int!" }],
+  onForbidden: () => [],
+  async resolve({ min, amount }, { db }) {
+    const rows = await db
+      .update(invoices)
+      .set({ amount })
+      .where(gte(invoices.amount, min))
+      .returning({ id: invoices.id, amount: invoices.amount });
+    return rows.sort((a, b) => a.id - b.id);
+  },
+});
+
+const labels = defineMutation({
+  name: "returnLabels",
+  table: "invoices",
+  input: { label: "String!" },
+  returns: ["String"],
+  async resolve({ label }) {
+    return [label, null];
+  },
+});
+
+defineMutation({
+  name: "invalidBatch",
+  table: "invoices",
+  input: { id: "Int!" },
+  returns: [{ id: "Int!" }],
+  // @ts-expect-error Each list item must have a numeric id.
+  async resolve() {
+    return [{ id: "wrong" }];
+  },
+  // @ts-expect-error The fallback must match the same list type.
+  onForbidden: () => false,
+});
+
 const client = new Client({ connectionString });
 await client.connect();
 try {
@@ -118,7 +175,7 @@ try {
     schema,
     role,
     connectionString,
-    plugins: [stats, entries, readOnly, change],
+    plugins: [stats, entries, readOnly, change, revise, batch, labels],
   });
   try {
     const origin = "http://localhost:5173";
@@ -223,6 +280,49 @@ try {
       const after = await request("a", "{ invoiceEntries {amount} }");
       assert.deepEqual(await after.json(), {
         data: { invoiceEntries: [{ amount: 25 }, { amount: 20 }] },
+      });
+      const revised = await request(
+        "a",
+        `mutation {
+          revised: reviseInvoice(input: {id: 1, amount: 35}) { __typename changed amount }
+          denied: reviseInvoice(input: {id: 1, amount: 90, owner: "b"}) { changed amount }
+          returnLabels(input: {label: "first"})
+        }`,
+      );
+      assert.deepEqual(await revised.json(), {
+        data: {
+          revised: {
+            __typename: "ReviseInvoiceResult",
+            changed: true,
+            amount: 35,
+          },
+          denied: { changed: false, amount: null },
+          returnLabels: ["first", null],
+        },
+      });
+      const rolledBack = await request("a", "{ invoiceEntries { amount } }");
+      assert.deepEqual(await rolledBack.json(), {
+        data: { invoiceEntries: [{ amount: 35 }, { amount: 20 }] },
+      });
+      const updated = await request(
+        "a",
+        `mutation {
+          rows: reviseAmounts(input: { min: 20, amount: 15 }) { id amount }
+          empty: reviseAmounts(input: { min: 20, amount: 99 }) { id }
+        }`,
+      );
+      assert.deepEqual(await updated.json(), {
+        data: {
+          rows: [
+            { id: 1, amount: 15 },
+            { id: 2, amount: 15 },
+          ],
+          empty: [],
+        },
+      });
+      const untouched = await request("b", "{ invoiceEntries { amount } }");
+      assert.deepEqual(await untouched.json(), {
+        data: { invoiceEntries: [{ amount: 100 }] },
       });
     } finally {
       server.close();

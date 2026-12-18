@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.9.0/felix-sdk-0.9.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.10.0/felix-sdk-0.10.0.tgz
 npx felix --help
 ```
 
@@ -113,17 +113,62 @@ export default defineMutation({
   name: "changeContact",
   table: "customers",
   input: { id: "UUID!", contact: "String!" },
-  returns: "Boolean!",
-  onForbidden: () => false,
+  returns: { changed: "Boolean!", rowId: "UUID" },
+  onForbidden: () => ({ changed: false, rowId: null }),
   async resolve(input, ctx) {
-    const rows = await ctx.db.update(customers)
+    const [row] = await ctx.db
+      .update(customers)
       .set({ contact: input.contact })
       .where(eq(customers.id, input.id))
       .returning({ id: customers.id });
-    return rows.length === 1;
+    return { changed: !!row, rowId: row?.id ?? null };
   },
 });
 ```
+
+この例では SDK が `ChangeContactResult` を生成します。呼び出す側で必要な項目を選択します。
+
+```graphql
+mutation ChangeContact($input: ChangeContactInput!) {
+  changeContact(input: $input) {
+    changed
+    rowId
+  }
+}
+```
+
+`returns` は `defineQuery` と同じ書き方です。`resolve` と `onForbidden` の戻り値は、どちらも `returns` の定義に従って TypeScript が検査します。
+
+| 返すデータ | `returns` の例 | 生成される GraphQL 型 |
+|---|---|---|
+| 成否 | `"Boolean!"` | `Boolean!` |
+| 更新結果 | `{ changed: "Boolean!", rowId: "UUID" }` | `ChangeContactResult!` |
+| ID の配列 | `["UUID!"]` | `[UUID!]!` |
+| 更新結果の配列 | `[{ rowId: "UUID!", contact: "String!" }]` | `[ReplaceContactsResult!]!` |
+
+複数の行を更新する場合は、次のように Drizzle の `returning` の結果をそのまま返せます。対象がなければ空配列になります。
+
+```ts
+import { defineMutation } from "@felix/sdk";
+import { eq } from "drizzle-orm";
+import { customers } from "../db/customers.ts";
+
+export default defineMutation({
+  name: "replaceContacts",
+  table: "customers",
+  input: { from: "String!", to: "String!" },
+  returns: [{ rowId: "UUID!", contact: "String!" }],
+  async resolve({ from, to }, { db }) {
+    return db
+      .update(customers)
+      .set({ contact: to })
+      .where(eq(customers.contact, from))
+      .returning({ rowId: customers.id, contact: customers.contact });
+  },
+});
+```
+
+オブジェクトの各項目にはスカラー型を指定します。オブジェクトと配列自体は非 null です。`["String"]` は要素に `null` を許し、`["String!"]` は許しません。Mutation の `input` 引数は必須です。
 
 `table` は PostGraphile の接続を選ぶためのリソース名です。操作の可否は PostgreSQL の権限と RLS が判定します。`input` から GraphQL の入力型と引数の TypeScript 型が決まります。入出力には String、UUID、Date、Int、Float、Boolean と、その末尾に `!` を付けた必須型を使えます。
 
@@ -198,9 +243,9 @@ packages/
 │   ├── loadEngine.ts               # Resolver と権限定義を読み込み、エンジンの設定を組み立てる
 │   ├── workerDb.ts                 # Worker の DB 接続を管理し、読み取り専用トランザクションで RLS を適用する
 │   ├── moduleDiscovery.ts          # 設定のパスパターンに一致するファイルを重複なく列挙する
-│   ├── resolver.ts                 # Query と Mutation の GraphQL 入力定義、型、実行ユーザーの取得を共通化する
+│   ├── resolver.ts                 # Query と Mutation の GraphQL 入出力型と実行ユーザーの取得を共通化する
 │   ├── query.ts                    # 読み取り専用の Query と返却型を登録する
-│   ├── mutation.ts                 # Mutation の入力型を作り、同じトランザクションの db・user・enqueue を渡す
+│   ├── mutation.ts                 # Mutation を登録し、同じトランザクションの db・user・enqueue を渡す
 │   ├── permissions.ts              # 共通の権限定義から RLS ポリシーと操作可否の判定条件を作る
 │   ├── tableRegistry.ts            # Drizzle のテーブルを収集し、認証用テーブルの必須列と型を検証する
 │   ├── workflow.ts                 # Workflow の登録、ステップの実行と再試行を管理する
@@ -227,6 +272,6 @@ npm run build
 npm pack
 ```
 
-`tests/query.ts` は PostgreSQL 17 を使って RLS、Query の書き込み拒否、Mutation の更新を検証します。スキーマとロールを作成できる専用のテスト DB を `FELIX_TEST_DATABASE_URL` に指定し、ビルド後に `node tests/query.ts` を実行してください。
+`tests/query.ts` は PostgreSQL 17 を使って RLS、Query の書き込み拒否、Mutation の更新と戻り値、権限エラー時のロールバックを検証します。スキーマとロールを作成できる専用のテスト DB を `FELIX_TEST_DATABASE_URL` に指定し、ビルド後に `node tests/query.ts` を実行してください。
 
 リリース時は package.json とロックファイルのバージョンを更新し、対応する Git タグの GitHub Release に npm pack の成果物を添付します。
