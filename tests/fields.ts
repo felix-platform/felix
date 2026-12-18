@@ -17,7 +17,14 @@ import {
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
-import { agg, defineQuery, defineSelection, nullable } from "@felix/sdk";
+import { agg, defineQuery, nullable } from "@felix/sdk";
+import { resolverTypes } from "../dist/sdk/resolver.js";
+import type { FieldType } from "../dist/sdk/fields.js";
+
+function resultDefinition(types: Record<string, string>) {
+  const fields = Object.entries(types).map(([key, type]) => key + ": " + type);
+  return "type TestResult { " + fields.join("\n") + " }";
+}
 
 const crm = pgSchema("crm");
 const invoices = crm.table("invoices", {
@@ -38,16 +45,22 @@ const expected = {
   approvedAt: "String",
   approvedBy: "String",
 } as const;
-const { types } = defineSelection(getTableColumns(invoices));
-assert.deepEqual(types satisfies typeof expected, expected);
+const columns = getTableColumns(invoices);
+expected satisfies {
+  [K in keyof typeof columns]: FieldType<(typeof columns)[K]>;
+};
+assert.equal(
+  resolverTypes("test", columns).resultDefinition,
+  resultDefinition(expected),
+);
 const invoiceId: "UUID" = nullable(invoices.id);
 const approvedBy: "String" = nullable(invoices.approvedBy);
 assert.equal(invoiceId, "UUID");
 assert.equal(approvedBy, "String");
 assert.equal(nullable(invoiceId), "UUID");
-assert.equal(nullable(types.customerId), "UUID");
+assert.equal(nullable("UUID!"), "UUID");
 assert.equal(invoices.id.notNull, true);
-assert.equal(types.id, "UUID!");
+assert.equal(resolverTypes("test", invoices.id).resultType, "UUID!");
 
 defineQuery({
   name: "invoiceFields",
@@ -96,18 +109,21 @@ const other = crm.table("other", {
   date: date({ mode: "date" }),
   time: timestamp({ mode: "string" }).notNull(),
 });
-assert.deepEqual(defineSelection(getTableColumns(other)).types, {
-  active: "Boolean!",
-  code: "String",
-  name: "String",
-  index: "Int",
-  sequence: "Int!",
-  number: "Int!",
-  ratio: "Float",
-  value: "Float!",
-  date: "Date",
-  time: "String!",
-});
+assert.equal(
+  resolverTypes("test", getTableColumns(other)).resultDefinition,
+  resultDefinition({
+    active: "Boolean!",
+    code: "String",
+    name: "String",
+    index: "Int",
+    sequence: "Int!",
+    number: "Int!",
+    ratio: "Float",
+    value: "Float!",
+    date: "Date",
+    time: "String!",
+  }),
+);
 
 const mixed = crm.table("mixed", { id: uuid(), meta: jsonb() });
 assert.equal(nullable(mixed.id), "UUID");
@@ -128,7 +144,7 @@ assert.throws(
   /PgJsonb.*crm\.mixed\.meta/,
 );
 
-const stats = defineSelection({
+const stats = {
   customer: invoices.customerId,
   reviewer: invoices.approvedBy,
   count: agg.count(invoices.id),
@@ -137,7 +153,7 @@ const stats = defineSelection({
   paid: agg.sumText(invoices.amount, {
     filter: isNotNull(invoices.approvedAt),
   }),
-});
+};
 const expectedTypes = {
   customer: "UUID!",
   reviewer: "String",
@@ -146,9 +162,36 @@ const expectedTypes = {
   total: "String!",
   paid: "String!",
 } as const;
-assert.deepEqual(stats.types satisfies typeof expectedTypes, expectedTypes);
-assert.equal(stats.fields.customer, invoices.customerId);
+assert.deepEqual(resolverTypes("test", [stats]), {
+  inputType: "TestInput",
+  resultType: "[TestResult!]!",
+  resultDefinition: resultDefinition(expectedTypes),
+});
+assert.equal(resolverTypes("test", stats.count).resultType, "Int!");
+assert.equal(resolverTypes("test", [stats.total]).resultType, "[String!]!");
 // @ts-expect-error A sum requires a numeric column.
 agg.sumText(invoices.title);
-// @ts-expect-error A plain SQL expression has no GraphQL field type.
-assert.throws(() => defineSelection({ missing: sql`1` }), /missing/);
+assert.throws(
+  // @ts-expect-error A plain SQL expression has no GraphQL field type.
+  () => resolverTypes("test", { missing: sql`1` }),
+  /aggregate.*missing/,
+);
+assert.throws(
+  // @ts-expect-error A bare SQL expression is not a scalar result.
+  () => resolverTypes("test", sql<number>`1`),
+  /aggregate/,
+);
+assert.throws(
+  () =>
+    defineQuery({
+      name: "invalidInput",
+      table: "invoices",
+      // @ts-expect-error Aggregate expressions are output-only.
+      input: { count: stats.count },
+      returns: "Int!",
+      async resolve() {
+        return 0;
+      },
+    }),
+  /column or GraphQL scalar.*count/,
+);

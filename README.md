@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.13.0/felix-sdk-0.13.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.14.0/felix-sdk-0.14.0.tgz
 npx felix --help
 ```
 
@@ -67,12 +67,12 @@ export default defineConfig({
 テーブルの取得や関連の参照には PostGraphile が生成する Query を使えます。集計などの読み取り処理は `engine.resolvers` に含まれるファイルで `defineQuery` を default export します。たとえば顧客別の請求件数と合計金額を返す場合は、`apps/api/src/resolvers/invoiceStats.ts` を追加します。
 
 ```ts
-import { agg, defineQuery, defineSelection, nullable } from "@felix/sdk";
+import { agg, defineQuery, nullable } from "@felix/sdk";
 import { eq, isNotNull } from "drizzle-orm";
 import { customers } from "../db/customers.ts";
 import { invoices } from "../db/invoices.ts";
 
-const stats = defineSelection({
+const stats = {
   customerId: customers.id,
   invoiceCount: agg.count(invoices.id),
   approvedCount: agg.count(invoices.approvedAt),
@@ -80,16 +80,16 @@ const stats = defineSelection({
   approvedYen: agg.sumText(invoices.amount, {
     filter: isNotNull(invoices.approvedAt),
   }),
-});
+};
 
 export default defineQuery({
   name: "invoiceStats",
   table: "customers",
-  input: { customerId: nullable(stats.types.customerId) },
-  returns: [stats.types],
+  input: { customerId: nullable(customers.id) },
+  returns: [stats],
   async resolve({ customerId }, { db }) {
     return db
-      .select(stats.fields)
+      .select(stats)
       .from(customers)
       .leftJoin(invoices, eq(invoices.customerId, customers.id))
       .where(customerId == null ? undefined : eq(customers.id, customerId))
@@ -98,7 +98,7 @@ export default defineQuery({
 });
 ```
 
-`defineSelection` に必要な列と集計式を一度だけ書きます。`stats.fields` を Drizzle の `select` に、`stats.types` を GraphQL の `returns` に渡します。結合・絞り込み・グループ化は通常の Drizzle で記述します。
+Drizzle の列と集計式を `stats` にまとめ、同じオブジェクトを `select(stats)` と `returns: [stats]` に渡します。SDK は列の定義と集計式から GraphQL の型を取得します。結合・絞り込み・グループ化は通常の Drizzle で記述します。
 
 | 集計式 | GraphQL | 返す値 |
 |---|---|---|
@@ -107,7 +107,7 @@ export default defineQuery({
 | `agg.sumText(column)` | `String!` | 数値列の合計を文字列で返す。合計対象がない場合は `"0"` |
 | `agg.sumText(column, { filter })` | `String!` | 指定した Drizzle の条件に合う行だけを合計。他の集計項目は影響を受けない |
 
-`stats.types.customerId` は `customers.id` に対応する `"UUID!"` です。入力では `nullable` で必須指定を外します。任意の SQL 式や独自の計算を使う場合は、従来どおり `returns` を明示できます。
+`defineQuery` と `defineMutation` の `returns` には、上の例のような配列、オブジェクト、単一の集計式（`returns: agg.count()` など）を指定できます。集計式は出力専用です。通常の SQL 式や独自の計算を使う場合は `returns` に対応する GraphQL の型を明記します。
 
 全項目が任意の場合、一覧では `input` を省略できます。詳細では同じ Query に顧客 ID を渡します。`felix codegen` で以下の操作からクライアントの型を生成できます。
 
@@ -280,7 +280,7 @@ packages/
 │   ├── moduleDiscovery.ts          # 設定のパスパターンに一致するファイルを重複なく列挙する
 │   ├── resolver.ts                 # Query と Mutation の GraphQL 入出力型と実行ユーザーの取得を共通化する
 │   ├── fields.ts                   # Drizzle の列を GraphQL 型に変換し、nullable で必須指定を外す
-│   ├── selection.ts                # defineSelection と agg で Drizzle の取得項目と GraphQL の戻り値をまとめて定義する
+│   ├── aggregates.ts               # 件数と合計金額の Drizzle 集計式に GraphQL の型を付ける
 │   ├── query.ts                    # 読み取り専用の Query と返却型を登録する
 │   ├── mutation.ts                 # Mutation を登録し、同じトランザクションの db・user・enqueue を渡す
 │   ├── permissions.ts              # 共通の権限定義から RLS ポリシーと操作可否の判定条件を作る

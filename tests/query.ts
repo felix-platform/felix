@@ -5,13 +5,7 @@ import { eq, gte } from "drizzle-orm";
 import { integer, pgSchema, text } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import { Client } from "pg";
-import {
-  agg,
-  defineMutation,
-  defineQuery,
-  defineSelection,
-  nullable,
-} from "@felix/sdk";
+import { agg, defineMutation, defineQuery, nullable } from "@felix/sdk";
 import { createEngine, startServer } from "../dist/engine/index.js";
 
 const connectionString = process.env.FELIX_TEST_DATABASE_URL;
@@ -24,16 +18,16 @@ const invoices = pgSchema(schema).table("invoices", {
   owner: text().notNull(),
   amount: integer().notNull(),
 });
-const totals = defineSelection({
+const totals = {
   count: agg.count(),
   total: agg.sumText(invoices.amount),
   filtered: agg.sumText(invoices.amount, { filter: eq(invoices.amount, 20) }),
-});
+};
 
 defineQuery({
   name: "invalidResult",
   table: "invoices",
-  returns: { count: totals.types.count },
+  returns: { count: totals.count },
   // @ts-expect-error GraphQL Int requires a number.
   async resolve() {
     return { count: "1" };
@@ -45,7 +39,7 @@ const stats = defineQuery({
   table: "invoices",
   input: { min: invoices.amount, label: "String" },
   returns: {
-    ...totals.types,
+    ...totals,
     label: "String",
     user: "String!",
     role: "String!",
@@ -53,7 +47,7 @@ const stats = defineQuery({
   async resolve({ min, label }, ctx) {
     assert.equal("enqueue" in ctx, false);
     const [row] = await ctx.db
-      .select(totals.fields)
+      .select(totals)
       .from(invoices)
       .where(gte(invoices.amount, min));
     assert.equal(typeof row.count, "number");
@@ -65,6 +59,43 @@ const stats = defineQuery({
       role: ctx.user.role,
     };
   },
+});
+
+const byOwner = { owner: invoices.owner, ...totals };
+const grouped = defineQuery({
+  name: "totalsByOwner",
+  table: "invoices",
+  returns: [byOwner],
+  async resolve(_, { db }) {
+    return db.select(byOwner).from(invoices).groupBy(invoices.owner);
+  },
+});
+
+const countAbove = defineMutation({
+  name: "countAbove",
+  table: "invoices",
+  input: { min: invoices.amount },
+  returns: totals.count,
+  async resolve({ min }, { db }) {
+    const [row] = await db
+      .select({ count: totals.count })
+      .from(invoices)
+      .where(gte(invoices.amount, min));
+    return row.count;
+  },
+});
+
+defineMutation({
+  name: "invalidSum",
+  table: "invoices",
+  input: { id: invoices.id },
+  returns: [totals.total],
+  // @ts-expect-error sumText returns strings even for integer columns.
+  async resolve() {
+    return [1];
+  },
+  // @ts-expect-error Fallback must also match the aggregate result.
+  onForbidden: () => [0],
 });
 
 const entries = defineQuery({
@@ -215,6 +246,8 @@ try {
     connectionString,
     plugins: [
       stats,
+      grouped,
+      countAbove,
       entries,
       amounts,
       owner,
@@ -305,6 +338,22 @@ try {
       assert.deepEqual(await large.json(), {
         data: { invoiceStats: { count: 2, total: "4294967294" } },
       });
+      const groupedResult = await request(
+        "a",
+        "{ totalsByOwner { owner count total filtered } }",
+      );
+      assert.deepEqual(await groupedResult.json(), {
+        data: {
+          totalsByOwner: [
+            { owner: "a", count: 2, total: "30", filtered: "20" },
+          ],
+        },
+      });
+      const scalarCount = await request(
+        "a",
+        "mutation { countAbove(input: {min: 15}) }",
+      );
+      assert.deepEqual(await scalarCount.json(), { data: { countAbove: 1 } });
       const optional = await request(
         "a",
         `query Entries($filter: InvoiceEntriesInput) {
