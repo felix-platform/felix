@@ -1,5 +1,5 @@
 import { EncryptJWT, SignJWT, jwtDecrypt, jwtVerify } from "jose";
-import { hkdfSync } from "node:crypto";
+import { createHmac, hkdfSync } from "node:crypto";
 import type { createProvider } from "./oidc.js";
 export function createTokens(
   { origin, issuer, client }: ReturnType<typeof createProvider>,
@@ -19,12 +19,15 @@ export function createTokens(
       ),
     );
   const signKey = key("session");
+  const bindingKey = key("session-email");
+  const binding = (email: string) =>
+    createHmac("sha256", bindingKey).update(email).digest("base64url");
   const flowKey = key("flow");
   const sessionSeconds = 3600;
   const flowSeconds = 600;
 
-  function createSession(id: string) {
-    return new SignJWT({})
+  function createSession(id: string, email: string) {
+    return new SignJWT({ login: binding(email) })
       .setProtectedHeader({ alg: "HS256", typ: `${appId}-session+jwt` })
       .setSubject(id)
       .setIssuer(origin)
@@ -39,11 +42,12 @@ export function createTokens(
       typ: `${appId}-session+jwt`,
       issuer: origin,
       audience: `${appId}-api`,
-      requiredClaims: ["exp", "sub", "iat"],
+      requiredClaims: ["exp", "sub", "iat", "login"],
       maxTokenAge: sessionSeconds,
     }).catch(() => null);
-    const id = result?.payload.sub;
-    return typeof id === "string" ? id : null;
+    const { sub, login } = result?.payload ?? {};
+    if (typeof sub !== "string" || typeof login !== "string") return null;
+    return { id: sub, matches: (email: string) => binding(email) === login };
   }
   type Flow = { state: string; nonce: string; verifier: string };
   function createFlow(flow: Flow) {

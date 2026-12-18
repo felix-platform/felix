@@ -11,8 +11,7 @@ export const teams = db.table("teams", {
 export const members = db.table("members", {
   id: text().primaryKey(),
   name: text().notNull(),
-  realm: text("oidc_issuer").notNull(),
-  externalId: text("subject_id").notNull(),
+  loginMail: text("mail_address").notNull().unique(),
   enabled: boolean().notNull(),
   teamKey: integer("team_key")
     .notNull()

@@ -6,7 +6,7 @@ if (!url)
 type Config = Parameters<typeof defineConfig>[0];
 const profile: Config["auth"]["userProfile"] = {
   table: "members",
-  identity: { iss: "realm", sub: "externalId" },
+  usernameField: "loginMail",
   active: "enabled",
   role: { via: "teamKey", field: "teams.access" },
 };

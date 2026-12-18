@@ -47,12 +47,14 @@ export function defineConfig(config: Config) {
     throw Error("auth.hooks.beforeLogin must be a function");
   const profile = auth.userProfile;
   if (
-    !profile?.identity?.iss ||
-    !profile.identity.sub ||
-    profile.identity.iss === profile.identity.sub
+    typeof profile?.usernameField !== "string" ||
+    !profile.usernameField.trim() ||
+    ["id", "name", profile.active, profile.role?.via].includes(
+      profile.usernameField,
+    )
   )
     throw Error(
-      "auth.userProfile.identity requires distinct iss and sub columns",
+      "auth.userProfile.usernameField requires a distinct email column",
     );
   if (
     !profile.table ||

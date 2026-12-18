@@ -58,8 +58,7 @@ await assert.rejects(
   /Unknown table/,
 );
 const tables = await app.authTables(import.meta.dirname);
-assert.equal(tables.users.issuer.name, "oidc_issuer");
-assert.equal(tables.users.subject.name, "subject_id");
+assert.equal(tables.users.username.name, "mail_address");
 assert.equal(tables.roles.id.name, "key");
 assert.equal(tables.roles.code.name, "access_code");
 function invalid(fields: Partial<typeof profile>) {
@@ -68,11 +67,10 @@ function invalid(fields: Partial<typeof profile>) {
     auth: { ...config.auth, userProfile: { ...profile, ...fields } },
   }).authTables(import.meta.dirname);
 }
-assert.throws(
-  () => invalid({ identity: { iss: "realm", sub: "realm" } }),
-  /distinct/,
-);
-await assert.rejects(invalid({ active: "realm" }), /non-null boolean/);
+assert.throws(() => invalid({ usernameField: "" }), /usernameField/);
+assert.throws(() => invalid({ usernameField: "name" }), /distinct/);
+await assert.rejects(invalid({ usernameField: "typo" }), /members.typo/);
+await assert.rejects(invalid({ active: "name" }), /non-null boolean/);
 await assert.rejects(
   invalid({ role: { via: "id", field: "teams.access" } }),
   /foreign key/,
@@ -89,12 +87,12 @@ try {
     CREATE SCHEMA felix_config_test;
     CREATE ROLE felix_config_reader NOLOGIN NOBYPASSRLS;
     CREATE TABLE felix_config_test.teams (key int PRIMARY KEY, access_code text NOT NULL);
-    CREATE TABLE felix_config_test.members (id text PRIMARY KEY, name text NOT NULL, oidc_issuer text NOT NULL, subject_id text NOT NULL, enabled boolean NOT NULL, team_key int NOT NULL REFERENCES felix_config_test.teams, UNIQUE (oidc_issuer, subject_id));
+    CREATE TABLE felix_config_test.members (id text PRIMARY KEY, name text NOT NULL, mail_address text NOT NULL UNIQUE, enabled boolean NOT NULL, team_key int NOT NULL REFERENCES felix_config_test.teams);
     CREATE TABLE felix_config_test.projects (id int PRIMARY KEY, owner text NOT NULL REFERENCES felix_config_test.members);
     CREATE TABLE felix_config_test.private_notes (id int PRIMARY KEY, project_id int REFERENCES felix_config_test.projects);
     CREATE INDEX ON felix_config_test.private_notes (project_id);
     INSERT INTO felix_config_test.teams VALUES (1,'EDITOR'),(2,'');
-    INSERT INTO felix_config_test.members VALUES ('a','A','https://issuer.example.org','001',true,1),('b','B','https://issuer.example.org','002',false,1),('c','C','https://issuer.example.org','003',true,2);
+    INSERT INTO felix_config_test.members VALUES ('a','A','a@example.org',true,1),('b','B','b@example.org',false,1),('c','C','c@example.org',true,2);
   `);
   try {
     Object.assign(process.env, {
@@ -118,7 +116,9 @@ try {
       process.env.SESSION_SECRET,
     );
     async function me(id: string) {
-      const cookie = "portal_session=" + (await tokens.createSession(id));
+      const cookie =
+        "portal_session=" +
+        (await tokens.createSession(id, id + "@example.org"));
       return (await routes.request("/me", { headers: { cookie } })).json();
     }
     assert.deepEqual(await me("a"), { id: "a", name: "A", role: "EDITOR" });
@@ -129,7 +129,7 @@ try {
     );
     assert.deepEqual(await me("a"), { id: "a", name: "A", role: "VIEWER" });
     await client.query(
-      "UPDATE felix_config_test.members SET oidc_issuer='https://other.example.org' WHERE id='a'",
+      "UPDATE felix_config_test.members SET mail_address='reassigned@example.org' WHERE id='a'",
     );
     assert.equal(await me("a"), null);
     delete process.env.IDP_ISSUER;

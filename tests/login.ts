@@ -32,12 +32,11 @@ export async function verifyLogin(
             .values({
               id: "login-" + claims.sub,
               name: claims.name,
-              [profile.identity.iss]: claims.iss,
-              [profile.identity.sub]: claims.sub,
+              [profile.usernameField]: claims.email,
               [profile.active]: true,
               [profile.role.via]: 1,
             })
-            .onConflictDoNothing({ target: [users.issuer, users.subject] });
+            .onConflictDoNothing({ target: users.username });
           if (claims.sub === "blocked") throw Error("private reason");
         },
       },
@@ -46,13 +45,22 @@ export async function verifyLogin(
     db,
   ).routes;
 
-  async function login(routes: typeof hooked, sub: string, valid = true) {
+  async function login(
+    routes: typeof hooked,
+    sub: string,
+    claims: Record<string, unknown> = {},
+    valid = true,
+  ) {
     const start = await routes.request("/login");
     const url = new URL(start.headers.get("location")!);
+    assert.equal(url.searchParams.get("scope"), "openid email");
     const cookie = start.headers.get("set-cookie")!.split(";")[0];
     token = await new SignJWT({
       name: "New",
       nonce: url.searchParams.get("nonce"),
+      email: sub + "@example.org",
+      email_verified: true,
+      ...claims,
     })
       .setProtectedHeader({ alg: "RS256", kid: "test" })
       .setIssuer(issuer)
@@ -80,8 +88,38 @@ export async function verifyLogin(
   const { users } = tables;
   try {
     assert.equal((await login(standard, "new")).status, 403);
-    assert.equal((await login(standard, "001")).status, 302);
-    assert.equal((await login(hooked, "bad", false)).status, 401);
+    assert.equal(
+      await db.$count(users.table, eq(users.username, "new@example.org")),
+      0,
+    );
+    assert.equal(
+      (await login(standard, "independent-id", { email: " A@Example.org " }))
+        .status,
+      302,
+    );
+    assert.equal(
+      (await login(standard, "a", { email: "unregistered@example.org" }))
+        .status,
+      403,
+    );
+    assert.equal((await login(standard, "b")).status, 403);
+    assert.equal((await login(standard, "c")).status, 403);
+    assert.equal((await login(hooked, "bad", {}, false)).status, 401);
+    for (const claims of [
+      { email: undefined },
+      { email: "invalid" },
+      { email: ["a@example.org"] },
+      { email_verified: false },
+      { email_verified: undefined },
+      { email_verified: "true" },
+    ]) {
+      const denied = await login(hooked, "a", claims);
+      assert.equal(denied.status, 403);
+      assert.doesNotMatch(
+        denied.headers.get("set-cookie")!,
+        /portal_session=[^;]/,
+      );
+    }
     assert.deepEqual(calls, []);
     const blocked = await login(hooked, "blocked");
     assert.equal(blocked.status, 403);
@@ -90,8 +128,11 @@ export async function verifyLogin(
       blocked.headers.get("set-cookie")!,
       /portal_session=[^;]/,
     );
-    assert.equal(await db.$count(users.table, eq(users.subject, "blocked")), 0);
-    assert.equal((await login(hooked, "002")).status, 403);
+    assert.equal(
+      await db.$count(users.table, eq(users.username, "blocked@example.org")),
+      0,
+    );
+    assert.equal((await login(hooked, "b")).status, 403);
     const first = await login(hooked, "new");
     assert.equal(first.status, 302);
     const cookie = first.headers
@@ -105,8 +146,11 @@ export async function verifyLogin(
       role: "EDITOR",
     });
     assert.equal((await login(hooked, "new")).status, 302);
-    assert.equal(await db.$count(users.table, eq(users.subject, "new")), 1);
-    assert.deepEqual(calls, ["blocked", "002", "new", "new"]);
+    assert.equal(
+      await db.$count(users.table, eq(users.username, "new@example.org")),
+      1,
+    );
+    assert.deepEqual(calls, ["blocked", "b", "new", "new"]);
   } finally {
     globalThis.fetch = originalFetch;
     await db.delete(users.table).where(eq(users.id, "login-new"));

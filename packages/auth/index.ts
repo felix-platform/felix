@@ -3,18 +3,24 @@ import * as oidc from "openid-client";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { createProvider } from "./oidc.js";
+import { normalizeEmail } from "./email.js";
 import { createTokens } from "./tokens.js";
 
 export const providers = { oidc: createProvider };
+
+export type VerifiedClaims = oidc.IDToken & {
+  email: string;
+  email_verified: true;
+};
 
 type AuthOptions<User extends { id: string }> = {
   provider: keyof typeof providers;
   appId: string;
   env?: NodeJS.ProcessEnv;
   registrationMessage: string;
-  beforeLogin?(claims: oidc.IDToken): Promise<void>;
-  findIdentity(issuer: string, subject: string): Promise<string | undefined>;
-  findUser(issuer: string, id: string): Promise<User | undefined>;
+  beforeLogin?(claims: VerifiedClaims): Promise<void>;
+  findIdentity(email: string): Promise<string | undefined>;
+  findUser(id: string): Promise<{ username: string; user: User } | undefined>;
 };
 export function createAuth<User extends { id: string }>({
   appId,
@@ -45,9 +51,10 @@ export function createAuth<User extends { id: string }>({
   };
   async function currentUser(c: Context) {
     const token = getCookie(c, sessionCookie);
-    const id = token && (await readSession(token));
-    if (!id) return null;
-    return (await findUser(issuer, id)) ?? null;
+    const session = token && (await readSession(token));
+    if (!session) return null;
+    const current = await findUser(session.id);
+    return current && session.matches(current.username) ? current.user : null;
   }
   const auth = new Hono();
   auth.use("*", async (c, next) => {
@@ -66,7 +73,7 @@ export function createAuth<User extends { id: string }>({
     return c.redirect(
       oidc.buildAuthorizationUrl(client, {
         redirect_uri: callback,
-        scope: "openid",
+        scope: "openid email",
         response_type: "code",
         state,
         nonce,
@@ -95,9 +102,14 @@ export function createAuth<User extends { id: string }>({
     if (claims?.iss !== issuer || typeof claims.sub !== "string" || !claims.sub)
       return c.text("Felix IdPで認証できませんでした", 401);
     deleteCookie(c, sessionCookie, cookie);
+    const email = normalizeEmail(claims.email);
+    if (!email || claims.email_verified !== true)
+      return c.text("IdPでメールアドレスの確認を完了してください。", 403);
     if (beforeLogin) {
       try {
-        await beforeLogin(Object.freeze(claims));
+        await beforeLogin(
+          Object.freeze({ ...claims, email, email_verified: true as const }),
+        );
       } catch {
         return c.text(
           "ログインが許可されていません。管理者に連絡してください。",
@@ -105,9 +117,9 @@ export function createAuth<User extends { id: string }>({
         );
       }
     }
-    const id = await findIdentity(claims.iss, claims.sub);
+    const id = await findIdentity(email);
     if (!id) return c.text(registrationMessage, 403);
-    setCookie(c, sessionCookie, await createSession(id), {
+    setCookie(c, sessionCookie, await createSession(id, email), {
       ...cookie,
       maxAge: sessionSeconds,
     });

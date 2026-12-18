@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.27.0/felix-sdk-0.27.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.28.0/felix-sdk-0.28.0.tgz
 npx felix --help
 ```
 
@@ -21,7 +21,7 @@ export default defineConfig({
   name: "crm",
   db: {
     dialect: "postgresql",
-    schema: ["./felix.config.ts", "./src/db/tables/*.ts"],
+    schema: ["./felix.config.ts", "./src/db/schema/*.ts"],
     out: "./migrations",
     dbCredentials: { url: process.env.DATABASE_URL! },
   },
@@ -29,7 +29,7 @@ export default defineConfig({
     provider: "oidc",
     userProfile: {
       table: "users",
-      identity: { iss: "issuer", sub: "subject" },
+      usernameField: "email",
       active: "active",
       role: { via: "roleId", field: "roles.code" },
     },
@@ -53,7 +53,7 @@ export default defineConfig({
 ### アプリの設定
 
 - `name` はアプリ名です。`crm` の場合、Cookie は `crm_session` と `crm_flow`、Worker 名は `crm-worker` になります。JWT の種類と宛先もこの名前で区別します。IdP のクライアント ID は別途 `IDP_CLIENT_ID` に設定します。
-- `auth.provider` は現在 `"oidc"` に対応します。`userProfile.table` は PostgreSQL のテーブル名、`identity` と `active` の値は Drizzle の列のプロパティ名です。ログイン時に ID トークンの `iss` と `sub` で有効な利用者を1人に特定します。この2列には一意制約を設定してください。利用者の `id` と `name` には NOT NULL の文字列列が必要です。
+- `auth.provider` は `"oidc"` に対応します。`userProfile.table` は PostgreSQL のテーブル名です。`usernameField` は確認済みメールを保存する Drizzle のプロパティ名で、`active` は有効状態のプロパティ名です。メール列には一意制約と NOT NULL、`id` と `name` には NOT NULL の文字列列が必要です。
 - `role.via` は利用者からロールへの単一列の外部キーです。`role.field` には参照先のテーブル名と Drizzle の列名を `roles.code` の形式で指定します。API はリクエスト時、Worker はユーザーとして処理するときに有効状態と最新のロールを確認します。
 - `graphql.expose` には、自動 CRUD の対象にする `graphql.schema` 内の物理テーブル名を列挙します。API とスキーマ出力の両方に適用します。空配列なら対象は0件です。指定漏れや重複はエラーになり、Drizzle の定義や移行済み DB にないテーブルも公開できません。
 - 公開したテーブル間で関連フィールドを生成します。参照先を公開しなくても、公開元の外部キー列は残ります。カスタム Resolver や Worker の DB 操作は `graphql.dbRole` の権限と RLS で制御してください。`expose` は DB の権限を変更しません。
@@ -64,7 +64,7 @@ export default defineConfig({
 | --- | --- |
 | `felix generate --name initial` | Drizzle Kit で移行 SQL を生成 |
 | `felix migrate` | SQL を適用。worker 設定があれば DBOS を初期化し、graphql.dbRole にキュー登録用の権限を付与 |
-| `felix user create --email admin@example.com --role ADMIN` | 既存の IdP アカウントをアプリに事前登録 |
+| `felix user create --email admin@example.com --role ADMIN` | アプリの DB にメールとロールを事前登録 |
 | `felix start` | OIDC 認証と GraphQL API を起動 |
 | `felix worker` | Workflow と Schedule を読み込み、DBOS Worker を起動 |
 | `felix export-schema` | PostGraphile の `exportSchemaSDLPath` で `webDir/schema.graphql` に出力（既定は設定ファイルから見た `../web`） |
@@ -81,25 +81,29 @@ npx felix user create --email admin@example.com --role ADMIN
 npx felix user create --email staff@example.com --name "佐藤 花子" --role MEMBER
 ```
 
-- `--email` は Felix IdP の有効なパスワードアカウントを検索し、メールが完全一致する 1 件の ID を使います。表示名は `--name`、IdP の名前、メールの順で決まります。事前に IdP 側で本人のアカウントを確認してください。
-- 登録時の検索には `IDP_CLIENT_ID` と `IDP_CLIENT_SECRET`、対象クライアントの環境 API 読み取り権限（`environment.read`）を使います。通常のログインにはこの権限は不要です。
-- 外部アカウントや環境 API を使えない場合は、対象アプリ用に確認した OIDC の `sub` と表示名を指定します。この経路は IdP への問い合わせを行いません。
+CLI は `felix.config.ts` の DB 接続設定と `auth.userProfile` を使います。IdP への通信、アカウント作成、招待メールの送信は行いません。登録時は IdP の設定も不要です。別の設定ファイルを指定するには `--config path` を使います。
 
-```sh
-npx felix user create --subject 'verified-subject' --name "佐藤 花子" --role ADMIN
-```
+- メールの前後の空白を除き、小文字で保存します。`--name` を省略するとそのアドレスが表示名になります。
+- `--role` は既存のロール 1 件に一致する必要があります。メールが登録済みなら、無効なユーザーも含めてエラーとなり、既存の行を変更しません。テーブルに追加の必須列がある場合は既定値を設定してください。
+- アプリと IdP は独立して登録できます。ログインするまでに両方のアカウントを用意します。
 
-どちらも `IDP_ISSUER` と `felix.config.ts` の DB 接続設定を使います。必要に応じて `--config path` を指定できます。CLI は `auth.userProfile` の対応に従って `--role` に一致するロールを 1 件取得し、ユーザーを有効な状態で追加してアプリ内の ID を表示します。IdP のアカウント作成や招待メールの送信は行いません。
+### メール照合と v0.27 からの移行
 
-ユーザーテーブルには `iss` と `sub` に対応する列の複合一意制約が必要です。追加の必須列には既定値を設定してください。登録済みの場合は無効なユーザーを含めてエラーとなり、ロール・表示名・有効状態を維持します。
+`auth.userProfile.identity` を `usernameField: "email"` に置き換え、ユーザーのメール列を用意します。旧ユーザーには本人の確認が取れたアドレスを設定し、既存 ID・ロール・担当データを維持してください。`--subject` は廃止しました。[サンプルの移行手順](https://github.com/felix-platform/felix-sample-app#初期化と既存dbの扱い)も参照してください。
+
+1. SDK は `openid email` を要求し、ID トークンの署名、発行元、宛先、期限、nonce、`sub` を検証します。信頼する IdP による `email_verified: true` と有効な `email` が必要です。
+2. ログインごとに正規化したメールで照合します。該当する有効ユーザーが 1 件で、ロールがある場合にだけ、アプリのユーザー ID でセッションを発行します。IdP のアカウント ID は照合に使いません。
+3. 署名済みセッションにはメールとの紐付けを検証する HMAC が入ります。旧版のセッションは再ログインが必要です。登録メールの変更や無効化は次の API リクエストから反映されます。
+
+同じメールを確認済みとして返す複数のアカウントは、同じアプリユーザーとして扱われます。アドレスの再割り当て前に、旧ユーザーを無効化して担当データと権限を見直してください。
 
 ## 任意のログイン処理を追加する
 
 既定では、あらかじめ登録した有効なユーザーだけがログインできます。アプリごとに `auth.hooks.beforeLogin` を指定すると、OIDC の ID トークンを検証後、ユーザーを照合する前に処理を追加できます。フックはログインのたびに実行されます。セッションの確認や GraphQL のリクエストでは実行されません。
 
-1. `claims` は検証済みの ID トークンの内容です。本人の識別には `iss` と `sub` の組を使います。
+1. `claims` には検証済みの ID トークンの内容が入り、`email` は正規化済みです。メールが未確認の場合はフックを実行しません。
 2. `db` はサーバーの DB 接続ロールで実行する Drizzle トランザクションです。この時点ではログインユーザーの RLS は適用されません。`tables` から `userProfile` に対応する `users`、`roles`、列名の設定 `profile` を参照できます。
-3. フックが例外を投げると書き込みをロールバックし、詳細を伏せて HTTP 403 を返します。正常終了後は `iss` と `sub` に一致する有効なユーザーが1件のときだけセッションを発行します。
+3. フックが例外を投げると書き込みをロールバックし、詳細を伏せて HTTP 403 を返します。正常終了後に確認済みメールでユーザーを照合します。
 
 [顧客管理サンプル](https://github.com/felix-platform/felix-sample-app/blob/main/apps/api/felix.config.ts) はフックを省略し、CLI で事前登録したユーザーだけにログインを許可します。
 
@@ -139,7 +143,7 @@ export const customers = db.table(
 
 ### 権限ルールから別のテーブルを参照する
 
-`rules` の `sql` に Drizzle のテーブル（`PgTable`）と列（`PgColumn`）を直接渡せます。例えば [請求書](https://github.com/felix-platform/felix-sample-app/blob/main/apps/api/src/db/tables/invoices.ts) の参照範囲を、実行ユーザーが閲覧できる顧客に限定する場合は、次のように記述します。
+`rules` の `sql` に Drizzle のテーブル（`PgTable`）と列（`PgColumn`）を直接渡せます。例えば [請求書](https://github.com/felix-platform/felix-sample-app/blob/main/apps/api/src/db/schema/invoices.ts) の参照範囲を、実行ユーザーが閲覧できる顧客に限定する場合は、次のように記述します。
 
 ```ts
 import { definePermissions } from "@felix/sdk";
@@ -393,7 +397,7 @@ packages/
 │   ├── index.ts                    # 認証・API・Worker を組み立て、API の DBOSClient を作成・破棄する
 │   ├── cli.ts                      # felix コマンドで設定を読み、起動・移行・型生成を実行する
 │   ├── dbos.ts                     # DBOS の管理テーブルを初期化し、キュー登録権限と ctx.dbos の型を定義する
-│   ├── createUser.ts               # IdP のアカウントと既存ロールを照合し、ユーザーを事前登録する
+│   ├── createUser.ts               # アプリの DB にメールと既存ロールを持つユーザーを登録する
 │   ├── databaseAuth.ts             # beforeLogin に DB を渡し、有効ユーザーとロールを照合する
 │   ├── loadEngine.ts               # Resolver の読み込みとテーブルの権限検出を行い、エンジンの設定を組み立てる
 │   ├── workerDb.ts                 # Worker の DB 接続を管理し、読み取り専用トランザクションで RLS を適用する
@@ -414,6 +418,7 @@ packages/
 │   └── viewerPermissionsPlugin.ts  # 操作可否を返す viewerCanXXX フィールドを GraphQL に追加する
 └── auth/
     ├── index.ts                    # ログイン・コールバック・ユーザー取得・ログアウトとセッション確認を処理する
+    ├── email.ts                    # CLI とログインでメールアドレスを検証し、表記をそろえる
     ├── oidc.ts                     # 接続先を検証し、IdP と通信する OIDC クライアントを作る
     └── tokens.ts                   # セッション JWT の署名・検証とログイン中の一時データの暗号化・復号を行う
 ```

@@ -7,10 +7,8 @@ import { parseArgs } from "node:util";
 import type { UserInput } from "./createUser.js";
 import type { defineConfig } from "./index.js";
 
-const createUsage = [
-  "felix user create --email <email> --role <code> [--name <name>] [--config path]",
-  "felix user create --subject <sub> --role <code> --name <name> [--config path]",
-].join("\n");
+const createUsage =
+  "felix user create --email <email> --role <code> [--name <name>] [--config path]";
 const usage =
   "felix <start|worker|generate|migrate|codegen|export-schema> [--config path] [--name migration]\n" +
   createUsage;
@@ -39,7 +37,6 @@ async function main() {
       config: { type: "string" },
       name: { type: "string" },
       email: { type: "string" },
-      subject: { type: "string" },
       role: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
@@ -49,7 +46,7 @@ async function main() {
     console.log(command === "user" ? createUsage : usage);
     return;
   }
-  const { email, subject, name, role } = values;
+  const { email, name, role } = values;
   let user: UserInput | undefined;
   if (command === "user") {
     if (
@@ -57,25 +54,16 @@ async function main() {
       positionals.length !== 2 ||
       tokens.filter((t) => t.kind === "option").length !==
         Object.keys(values).length ||
+      !email?.trim() ||
       !role?.trim() ||
       (name !== undefined && !name.trim())
     )
       throw Error(createUsage);
-    if (email !== undefined && subject === undefined)
-      user = { email, name, role };
-    else if (
-      email === undefined &&
-      subject &&
-      subject.trim() === subject &&
-      name
-    )
-      user = { subject, name, role };
-    else throw Error(createUsage);
+    user = { email, name, role };
   } else if (
     positionals.length !== 1 ||
     (name !== undefined && command !== "generate") ||
     email !== undefined ||
-    subject !== undefined ||
     role !== undefined
   )
     throw Error(usage);

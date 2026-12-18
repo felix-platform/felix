@@ -1,7 +1,10 @@
 import { and, eq } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import type { IDToken } from "openid-client";
-import { createAuth, type providers } from "../auth/index.js";
+import {
+  createAuth,
+  type providers,
+  type VerifiedClaims,
+} from "../auth/index.js";
 import type { resolveAuthTables, UserProfile } from "./tableRegistry.js";
 
 export type AuthTables = ReturnType<typeof resolveAuthTables>;
@@ -11,16 +14,12 @@ export type AuthConfig = {
   registrationMessage?: string;
   hooks?: {
     beforeLogin?: (context: {
-      claims: IDToken;
+      claims: VerifiedClaims;
       db: Omit<NodePgDatabase, "transaction">;
       tables: AuthTables;
     }) => Promise<void>;
   };
 };
-
-function activeUser({ users }: AuthTables, issuer: string) {
-  return and(eq(users.active, true), eq(users.issuer, issuer));
-}
 
 export function databaseAuth(
   appId: string,
@@ -39,21 +38,27 @@ export function databaseAuth(
       beforeLogin &&
       ((claims) =>
         db.transaction((tx) => beforeLogin({ claims, db: tx, tables }))),
-    async findIdentity(issuer, subject) {
+    async findIdentity(email) {
       const matches = await db
-        .select({ id: users.id })
-        .from(users.table)
-        .where(and(activeUser(tables, issuer), eq(users.subject, subject)))
-        .limit(2);
-      return matches.length === 1 ? matches[0].id : undefined;
-    },
-    async findUser(issuer, id) {
-      const [user] = await db
-        .select({ id: users.id, name: users.name, role: roles.code })
+        .select({ id: users.id, role: roles.code })
         .from(users.table)
         .innerJoin(roles.table, eq(users.roleId, roles.id))
-        .where(and(eq(users.id, id), activeUser(tables, issuer)));
-      return user?.role ? user : undefined;
+        .where(and(eq(users.active, true), eq(users.username, email)))
+        .limit(2);
+      return matches.length === 1 && matches[0].role
+        ? matches[0].id
+        : undefined;
+    },
+    async findUser(id) {
+      const [current] = await db
+        .select({
+          username: users.username,
+          user: { id: users.id, name: users.name, role: roles.code },
+        })
+        .from(users.table)
+        .innerJoin(roles.table, eq(users.roleId, roles.id))
+        .where(and(eq(users.id, id), eq(users.active, true)));
+      return current?.user.role ? current : undefined;
     },
   });
 }

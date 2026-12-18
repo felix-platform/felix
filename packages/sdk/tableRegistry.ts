@@ -23,7 +23,7 @@ export async function loadTables(
 
 export type UserProfile = {
   table: string;
-  identity: { iss: string; sub: string };
+  usernameField: string;
   active: string;
   role: { via: string; field: `${string}.${string}` };
 };
@@ -57,7 +57,7 @@ export function resolveAuthTables(
   schema: string,
   profile: UserProfile,
 ) {
-  const { table, identity, active, role } = profile;
+  const { table, usernameField, active, role } = profile;
   const [roleTable, field, extra] = role.field.split(".");
   if (!roleTable || !field || extra !== undefined)
     throw Error("Expected auth.userProfile.role.field to be table.column");
@@ -87,8 +87,7 @@ export function resolveAuthTables(
       table: users,
       id: column(users, "id", "string"),
       name: column(users, "name", "string"),
-      issuer: column(users, identity.iss, "string"),
-      subject: column(users, identity.sub, "string"),
+      username: column(users, usernameField, "string"),
       active: column(users, active, "boolean"),
       roleId: via,
     },
