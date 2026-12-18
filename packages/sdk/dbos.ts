@@ -1,5 +1,5 @@
 import "postgraphile/adaptors/pg";
-import { DBOS, type DBOSClient } from "@dbos-inc/dbos-sdk";
+import { DBOS, DBOSClient } from "@dbos-inc/dbos-sdk";
 import { Client } from "pg";
 
 declare global {
@@ -8,6 +8,13 @@ declare global {
       dbos?: DBOSClient;
     }
   }
+}
+
+export async function createDbos(connectionString: string) {
+  const client = await DBOSClient.create({
+    systemDatabaseUrl: connectionString,
+  });
+  return { client, close: () => client.destroy() };
 }
 
 export async function migrateDbos(connectionString: string, role: string) {

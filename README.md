@@ -55,7 +55,7 @@ packages/
 ├── sdk/
 │   ├── index.ts                    # defineConfig の設定に従い、認証・API・Worker を組み立てる
 │   ├── cli.ts                      # felix コマンドで設定を読み、起動・移行・型生成を実行する
-│   ├── dbos.ts                     # DBOS のテーブル初期化・キュー登録権限の付与と、GraphQL の ctx.dbos の型定義を担う
+│   ├── dbos.ts                     # DBOSClient の作成・破棄、DB 初期化、キュー登録権限の付与、ctx.dbos の型定義を担う
 │   ├── moduleDiscovery.ts          # 設定のパスパターンに一致するファイルを重複なく列挙する
 │   ├── permissions.ts              # 共通の権限定義から RLS ポリシーと操作可否の判定条件を作る
 │   ├── tableRegistry.ts            # Drizzle のテーブルを収集し、認証用テーブルの必須列と型を検証する

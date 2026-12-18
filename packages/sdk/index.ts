@@ -2,7 +2,7 @@ export { transactionDb } from "../engine/index.js";
 export { definePermissions } from "./permissions.js";
 import { loadPermissions } from "./permissions.js";
 import "./dbos.js";
-import { DBOSClient } from "@dbos-inc/dbos-sdk";
+import { createDbos, migrateDbos } from "./dbos.js";
 import { findModuleFiles } from "./moduleDiscovery.js";
 import type { WorkerConfig } from "./worker.js";
 import { dirname, resolve } from "node:path";
@@ -119,7 +119,6 @@ export function defineConfig(config: Config) {
     webDir,
     async migrateDbos() {
       if (!config.worker) return;
-      const { migrateDbos } = await import("./dbos.js");
       await migrateDbos(connectionString, config.engine.role);
     },
     async authTables(cwd: string) {
@@ -167,11 +166,9 @@ export function defineConfig(config: Config) {
       }
       try {
         const auth = databaseAuth(config.auth, authTables, db);
-        const dbos = await DBOSClient.create({
-          systemDatabaseUrl: connectionString,
-        });
-        resources.push(() => dbos.destroy());
-        const engine = createEngine(engineOptions, { dbos });
+        const dbos = await createDbos(connectionString);
+        resources.push(dbos.close);
+        const engine = createEngine(engineOptions, { dbos: dbos.client });
         resources.push(async () => engine.release());
         const server = await startServer({
           auth,
