@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.6.0/felix-sdk-0.6.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.7.0/felix-sdk-0.7.0.tgz
 npx felix --help
 ```
 
@@ -96,7 +96,7 @@ export const dailyReport = defineWorkflow({
 
 `ctx.step` の試行回数は既定で1回です。再試行する処理は同じ入力で複数回実行しても安全にしてください。子 Workflow は戻り値の関数を直接呼び出せます。
 
-Worker では `IDP_ISSUER` を設定します。`ctx.activeUserIds()` は同じ発行元の有効なユーザー ID を返します。`ctx.asUser` は実行時にユーザーとロールを照合し、`engine.role` で RLS を適用します。どちらも独立したステップなので `ctx.step` で囲む必要はありません。完了済みステップの復旧時は保存した結果を使います。
+Worker に `IDP_ISSUER` は不要です。API は従来どおり発行元を照合します。`ctx.activeUserIds()` は発行元を問わず、設定したテーブル内で有効かつロールがある全ユーザーの ID を返します。`ctx.asUser` は実行時にユーザーとロールを照合し、`engine.role` で RLS を適用します。どちらも独立したステップなので `ctx.step` で囲む必要はありません。完了済みステップの復旧時は保存した結果を使います。
 
 ```ts
 export const invoiceReport = defineWorkflow({
@@ -138,7 +138,7 @@ packages/
 │   ├── index.ts                    # defineConfig の設定に従い、認証・API・Worker を組み立てる
 │   ├── cli.ts                      # felix コマンドで設定を読み、起動・移行・型生成を実行する
 │   ├── dbos.ts                     # DBOSClient の作成・破棄、DB 初期化、キュー登録権限の付与、ctx.dbos の型定義を担う
-│   ├── databaseAuth.ts             # API と Worker で有効ユーザーとロールの取得を共通化する
+│   ├── databaseAuth.ts             # API で発行元と有効ユーザーを照合し、ロールを取得する
 │   ├── loadEngine.ts               # Resolver と権限定義を読み込み、エンジンの設定を組み立てる
 │   ├── workerDb.ts                 # Worker の DB 接続を管理し、読み取り専用トランザクションで RLS を適用する
 │   ├── moduleDiscovery.ts          # 設定のパスパターンに一致するファイルを重複なく列挙する

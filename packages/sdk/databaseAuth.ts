@@ -11,11 +11,11 @@ export type AuthConfig = {
   roles: string;
 };
 
-export function activeUser({ users }: AuthTables, issuer: string) {
+function activeUser({ users }: AuthTables, issuer: string) {
   return and(eq(users.active, true), eq(users.issuer, issuer));
 }
 
-export async function findUser(
+async function findUser(
   db: NodePgDatabase,
   tables: AuthTables,
   issuer: string,
