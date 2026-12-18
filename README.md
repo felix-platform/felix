@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.3.0/felix-sdk-0.3.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.4.0/felix-sdk-0.4.0.tgz
 npx felix --help
 ```
 
@@ -77,9 +77,42 @@ export default defineMutation({
 
 正常に戻るとコミットします。`false` を返してもロールバックにはなりません。更新を取り消す場合は例外を送出してください。`onForbidden` は権限エラー（SQLSTATE 42501）によるロールバック後に呼ばれます。省略するとエラーをそのまま伝えます。
 
+## Workflow と Schedule
+
+`worker.workflows` に含まれるファイルで処理を定義します。API と共有する名前・引数の型は別ファイルに置き、Worker の実装は API から import しません。
+
+```ts
+import { defineWorkflow } from "@felix/sdk";
+import { summarize } from "./steps/summarize.ts";
+
+export const dailyReport = defineWorkflow({
+  workflowName: "dailyReport",
+  queueName: "reports",
+  async run(ctx, scheduledAt: Date) {
+    await ctx.step("summarize", () => summarize(scheduledAt), { maxAttempts: 3 });
+  },
+});
+```
+
+`ctx.step` の試行回数は既定で1回です。再試行する処理は同じ入力で複数回実行しても安全にしてください。子 Workflow は戻り値の関数を直接呼び出せます。
+
+`worker.schedules` に含まれるファイルでは次のように登録します。Worker 起動時に対象 Workflow のキューが使われます。
+
+```ts
+import { defineSchedule } from "@felix/sdk";
+import { dailyReport } from "../workflows/dailyReport.ts";
+
+export default defineSchedule({
+  name: "daily-invoices",
+  cron: "0 9 * * *",
+  timezone: "Asia/Tokyo",
+  workflow: dailyReport,
+});
+```
+
 ## SDK の開発
 
-3つのモジュールをまとめて `@felix/sdk` として配布します。アプリからは `defineConfig`、`definePermissions`、`defineMutation`、`createDrizzle` をインポートできます。
+3つのモジュールをまとめて `@felix/sdk` として配布します。アプリからは `defineConfig`、`definePermissions`、`defineMutation`、`defineWorkflow`、`defineSchedule`、`createDrizzle` をインポートできます。
 
 ### ディレクトリ構成と各ファイルの役割
 
@@ -93,6 +126,8 @@ packages/
 │   ├── mutation.ts                 # Mutation の入力型を作り、同じトランザクションの db・user・enqueue を渡す
 │   ├── permissions.ts              # 共通の権限定義から RLS ポリシーと操作可否の判定条件を作る
 │   ├── tableRegistry.ts            # Drizzle のテーブルを収集し、認証用テーブルの必須列と型を検証する
+│   ├── workflow.ts                 # Workflow の登録、ステップの実行と再試行を管理する
+│   ├── schedule.ts                 # 定期実行の時刻と対象 Workflow を登録する
 │   └── worker.ts                   # Workflow と Schedule を読み込み、DBOS Worker を起動・停止する
 ├── engine/
 │   ├── index.ts                    # PostGraphile を初期化し、RLS 用にユーザー ID とロールを PostgreSQL に渡す

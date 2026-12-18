@@ -1,3 +1,5 @@
+export { defineWorkflow } from "./workflow.js";
+export { defineSchedule } from "./schedule.js";
 export { defineMutation } from "./mutation.js";
 export { createDrizzle } from "../engine/index.js";
 export { definePermissions } from "./permissions.js";

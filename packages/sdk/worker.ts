@@ -25,14 +25,25 @@ export async function startWorker(
   }
   try {
     for (const file of await findModuleFiles(config.workflows, cwd)) {
-      const { queueName, onWorkerShutdown } = await import(file);
+      const module = await import(file);
+      const { queueName, onWorkerShutdown } = module;
+      for (const exported of Object.values(module)) {
+        if (
+          typeof exported === "function" &&
+          "queueName" in exported &&
+          typeof exported.queueName === "string"
+        )
+          queues.add(exported.queueName);
+      }
       if (queueName) queues.add(queueName);
       if (onWorkerShutdown) cleanup.add(onWorkerShutdown);
     }
     for (const file of await findModuleFiles(config.schedules ?? [], cwd)) {
-      const { registerSchedules } = await import(file);
+      const { default: schedule, registerSchedules = schedule } = await import(
+        file
+      );
       if (typeof registerSchedules !== "function")
-        throw Error("Missing registerSchedules in " + file);
+        throw Error("Missing defineSchedule in " + file);
       schedules.push(registerSchedules);
     }
     await DBOS.launch();
