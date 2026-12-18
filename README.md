@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.16.0/felix-sdk-0.16.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.17.0/felix-sdk-0.17.0.tgz
 npx felix --help
 ```
 
@@ -259,7 +259,7 @@ export default defineSchedule({
 
 ## SDK の開発
 
-3つのモジュールをまとめて `@felix/sdk` として配布します。アプリからは `defineConfig`、`definePermissions`、`defineQuery`、`defineMutation`、`defineWorkflow`、`defineSchedule`、`createDrizzle`、`nullable` をインポートできます。
+3つのモジュールをまとめて `@felix/sdk` として配布します。アプリからは `defineConfig`、`definePermissions`、`defineQuery`、`defineMutation`、`defineWorkflow`、`defineSchedule`、`nullable` をインポートできます。Query と Mutation の Resolver では、SDK が用意する `ctx.db` で Drizzle を使えます。
 
 ### ディレクトリ構成と各ファイルの役割
 

@@ -6,7 +6,6 @@ import {
   type ViewerPermissions,
 } from "./viewerPermissionsPlugin.js";
 export { startServer } from "./httpServer.js";
-export { createDrizzle } from "./drizzle.js";
 export { exportSchema } from "./schemaExporter.js";
 
 type EngineOptions = {

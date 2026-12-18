@@ -3,7 +3,6 @@ export { nullable } from "./fields.js";
 export { defineWorkflow } from "./workflow.js";
 export { defineSchedule } from "./schedule.js";
 export { defineMutation } from "./mutation.js";
-export { createDrizzle } from "../engine/index.js";
 export { definePermissions } from "./permissions.js";
 import { loadEngine, type EngineConfig } from "./loadEngine.js";
 import { createDbos, migrateDbos } from "./dbos.js";
