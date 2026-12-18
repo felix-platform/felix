@@ -13,7 +13,10 @@ export type ViewerPermissions = (
   column: (column: PgColumn) => Expression,
 ) => Record<string, Record<string, Expression>>;
 
-export function createViewerPlugin(viewerPermissions: ViewerPermissions) {
+export function createViewerPlugin(
+  viewerPermissions: ViewerPermissions,
+  exposed: ReadonlySet<string>,
+) {
   const permissions = viewerPermissions(
     (strings, ...values) =>
       (alias) =>
@@ -29,15 +32,17 @@ export function createViewerPlugin(viewerPermissions: ViewerPermissions) {
     };
   }
 
-  if (!Object.values(permissions).some((rules) => Object.keys(rules).length))
-    return;
+  const entries = Object.entries(permissions).filter(
+    ([name, rules]) => exposed.has(name) && Object.keys(rules).length,
+  );
+  if (!entries.length) return;
   return extendSchema(({ pgResources, inflection }) => {
     const typeDefs: string[] = [];
     const objects: Record<
       string,
       { plans: Record<string, ReturnType<typeof plan>> }
     > = {};
-    for (const [table, rules] of Object.entries(permissions)) {
+    for (const [table, rules] of entries) {
       const fields = Object.entries(rules).filter(([key]) =>
         /^viewerCan[A-Z][_a-zA-Z0-9]*$/.test(key),
       );

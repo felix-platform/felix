@@ -15,6 +15,10 @@ export async function loadEngine(
   tables: Tables,
   cwd: string,
 ) {
+  for (const name of options.expose) {
+    if (!tables.has(options.schema + "." + name))
+      throw Error("Unknown table in graphql.expose: " + name);
+  }
   const registered = new Set(plugins);
   for (const file of await findModuleFiles(resolvers, cwd)) {
     const mod = await import(file);

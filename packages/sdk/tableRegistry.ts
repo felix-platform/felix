@@ -1,5 +1,5 @@
 import { getTableColumns, getTableUniqueName, is } from "drizzle-orm";
-import { PgTable, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { PgTable, getTableConfig, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { findModuleFiles } from "./moduleDiscovery.js";
 
 export type Tables = ReadonlyMap<string, PgTable>;
@@ -21,46 +21,81 @@ export async function loadTables(
   return tables;
 }
 
-type ColumnKind = "string" | "boolean";
-function requireTable<const Fields extends Record<string, ColumnKind>>(
-  tables: Tables,
-  name: string,
-  fields: Fields,
+export type UserProfile = {
+  table: string;
+  identity: { iss: string; sub: string };
+  active: string;
+  role: { via: string; field: `${string}.${string}` };
+};
+
+function requireTable(tables: Tables, schema: string, name: string) {
+  const table = tables.get(schema + "." + name);
+  if (!table)
+    throw Error("Auth table not found in db.schema: " + schema + "." + name);
+  return table;
+}
+
+type ColumnValue = { string: string; boolean: boolean };
+
+function column<K extends keyof ColumnValue>(
+  table: PgTable,
+  key: string,
+  kind: K,
 ) {
-  const table = tables.get(name);
-  if (!table) throw Error("Auth table not found in db.schema: " + name);
   const columns = getTableColumns(table);
-  for (const [key, kind] of Object.entries(fields)) {
-    const column = columns[key];
-    if (!column?.notNull || column.dataType !== kind)
-      throw Error(`Expected non-null ${kind} column: ${name}.${key}`);
+  const value = Object.hasOwn(columns, key) && columns[key];
+  if (!value || !value.notNull || value.dataType !== kind) {
+    throw Error(
+      `Expected non-null ${kind} column: ${getTableUniqueName(table)}.${key}`,
+    );
   }
-  return table as PgTable & {
-    [K in keyof Fields]: AnyPgColumn<{
-      data: Fields[K] extends "boolean" ? boolean : string;
-      notNull: true;
-    }>;
-  };
+  return value as AnyPgColumn<{ data: ColumnValue[K]; notNull: true }>;
 }
 
 export function resolveAuthTables(
   tables: Tables,
   schema: string,
-  auth: { users: string; roles: string },
+  profile: UserProfile,
 ) {
-  const users = requireTable(tables, `${schema}.${auth.users}`, {
-    id: "string",
-    issuer: "string",
-    subject: "string",
-    name: "string",
-    roleId: "string",
-    active: "boolean",
-  });
-  const roles = requireTable(tables, `${schema}.${auth.roles}`, {
-    id: "string",
-    code: "string",
-  });
-  if (users.roleId.getSQLType() !== roles.id.getSQLType())
-    throw Error("Auth roleId and role id must have matching SQL types");
-  return { users, roles };
+  const { table, identity, active, role } = profile;
+  const [roleTable, field, extra] = role.field.split(".");
+  if (!roleTable || !field || extra !== undefined)
+    throw Error("Expected auth.userProfile.role.field to be table.column");
+  const users = requireTable(tables, schema, table);
+  const roles = requireTable(tables, schema, roleTable);
+  const via = getTableColumns(users)[role.via];
+  if (!via?.notNull)
+    throw Error(`Expected non-null foreign key: ${table}.${role.via}`);
+  const keys = getTableConfig(users)
+    .foreignKeys.map((key) => key.reference())
+    .filter(
+      (ref) =>
+        ref.columns.length === 1 &&
+        ref.columns[0].name === via.name &&
+        ref.foreignTable === roles,
+    );
+  if (keys.length !== 1)
+    throw Error(
+      `Expected one foreign key from ${table}.${role.via} to ${roleTable}`,
+    );
+  const [target] = keys[0].foreignColumns;
+  if (via.getSQLType() !== target.getSQLType())
+    throw Error("Auth role reference and target must have matching SQL types");
+  return {
+    profile,
+    users: {
+      table: users,
+      id: column(users, "id", "string"),
+      name: column(users, "name", "string"),
+      issuer: column(users, identity.iss, "string"),
+      subject: column(users, identity.sub, "string"),
+      active: column(users, active, "boolean"),
+      roleId: via,
+    },
+    roles: {
+      table: roles,
+      id: target,
+      code: column(roles, field, "string"),
+    },
+  };
 }

@@ -267,7 +267,8 @@ try {
   `);
   const engine = createEngine({
     schema,
-    role,
+    dbRole: role,
+    expose: ["invoices"],
     connectionString,
     exportSchemaSDLPath,
     plugins: [

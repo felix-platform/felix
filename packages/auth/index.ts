@@ -5,7 +5,10 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { createProvider } from "./oidc.js";
 import { createTokens } from "./tokens.js";
 
+export const providers = { oidc: createProvider };
+
 type AuthOptions<User extends { id: string }> = {
+  provider: keyof typeof providers;
   appId: string;
   env?: NodeJS.ProcessEnv;
   registrationMessage: string;
@@ -14,13 +17,13 @@ type AuthOptions<User extends { id: string }> = {
 };
 export function createAuth<User extends { id: string }>({
   appId,
+  provider: method,
   env = process.env,
   registrationMessage,
   findIdentity,
   findUser,
 }: AuthOptions<User>) {
-  if (!/^[a-z][a-z0-9_-]*$/.test(appId)) throw Error("Invalid appId");
-  const provider = createProvider(env);
+  const provider = providers[method](env);
   const { origin, client, issuer, callback } = provider;
   const {
     createSession,

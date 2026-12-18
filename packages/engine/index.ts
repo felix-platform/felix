@@ -1,4 +1,5 @@
 import { postgraphile } from "postgraphile";
+import { createExposedTablesPlugin } from "./exposedTablesPlugin.js";
 import { PostGraphileAmberPreset } from "postgraphile/presets/amber";
 import { makePgService } from "postgraphile/adaptors/pg";
 import {
@@ -9,7 +10,8 @@ export { startServer } from "./httpServer.js";
 
 type EngineOptions = {
   schema: string;
-  role: string;
+  dbRole: string;
+  expose: readonly string[];
   permissions?: ViewerPermissions;
   plugins?: GraphileConfig.Plugin[];
   connectionString?: string;
@@ -18,7 +20,8 @@ type EngineOptions = {
 export function createEngine(
   {
     schema,
-    role,
+    dbRole,
+    expose,
     permissions,
     plugins = [],
     connectionString = process.env.DATABASE_URL,
@@ -26,13 +29,15 @@ export function createEngine(
   }: EngineOptions,
   services: Partial<Grafast.Context> = {},
 ) {
-  if (!connectionString || !schema || !role)
+  if (!connectionString || !schema || !dbRole)
     throw Error("Database URL, schema and role are required");
-  const viewer = permissions && createViewerPlugin(permissions);
+  const exposed = new Set(expose);
+  const visibility = createExposedTablesPlugin(schema, exposed);
+  const viewer = permissions && createViewerPlugin(permissions, exposed);
   return postgraphile({
     extends: [PostGraphileAmberPreset],
     schema: { exportSchemaSDLPath },
-    plugins: viewer ? [...plugins, viewer] : plugins,
+    plugins: [visibility, ...plugins, ...(viewer ? [viewer] : [])],
     grafserv: { graphiql: false, graphiqlOnGraphQLGET: false },
     pgServices: [makePgService({ connectionString, schemas: [schema] })],
     grafast: {
@@ -52,7 +57,7 @@ export function createEngine(
         return {
           ...services,
           pgSettings: {
-            role,
+            role: dbRole,
             "app.owner": user.id,
             "app.user_role": user.role,
           },

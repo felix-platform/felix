@@ -26,11 +26,12 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
-      - name: Verify fields, resolvers and workflows
+      - name: Verify configuration, fields, resolvers and workflows
         env:
           FELIX_TEST_DATABASE_URL: postgresql://postgres:felix_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
         run: |
-          node_modules/.bin/tsc --strict --skipLibCheck --noEmit --module nodenext --target es2022 tests/*.ts
+          node_modules/.bin/tsc --strict --skipLibCheck --noEmit --module nodenext --target es2022 tests/*.ts tests/fixtures/*.ts
+          node tests/config.ts
           node tests/fields.ts
           node tests/workflow.ts
           node tests/query.ts

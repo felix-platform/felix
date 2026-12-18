@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.19.0/felix-sdk-0.19.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.20.0/felix-sdk-0.20.0.tgz
 npx felix --help
 ```
 
@@ -15,28 +15,53 @@ npx felix --help
 import { defineConfig } from "@felix/sdk";
 
 export default defineConfig({
+  name: "crm",
   db: {
     dialect: "postgresql",
     schema: ["./src/db/*.ts"],
     out: "./migrations",
     dbCredentials: { url: process.env.DATABASE_URL! },
   },
-  auth: { appId: "crm", users: "users", roles: "roles" },
-  engine: {
+  auth: {
+    provider: "oidc",
+    userProfile: {
+      table: "users",
+      identity: { iss: "issuer", sub: "subject" },
+      active: "active",
+      role: { via: "roleId", field: "roles.code" },
+    },
+  },
+  graphql: {
     schema: "crm",
-    role: "app_user",
+    dbRole: "app_user",
+    expose: ["customers", "invoices"],
     permissions: ["./src/permissions/**/*.ts"],
     resolvers: ["./src/resolvers/**/*.ts"],
   },
+  worker: {
+    workflows: ["./src/workflows/**/*.ts"],
+    schedules: ["./src/schedules/**/*.ts"],
+  },
+  server: { port: 4080 },
 });
 ```
 
 設定は `felix.config.ts` または `apps/api/felix.config.ts` に置きます。別の場所は `--config` で指定できます。設定ファイルのディレクトリから上に向かって最初の `.env` を読み込みます。環境変数が優先されます。
 
+### アプリの設定
+
+- `name` はアプリ名です。`crm` の場合、Cookie は `crm_session` と `crm_flow`、Worker 名は `crm-worker` になります。JWT の種類と宛先もこの名前で区別します。IdP のクライアント ID は別途 `IDP_CLIENT_ID` に設定します。
+- `auth.provider` は現在 `"oidc"` に対応します。`userProfile.table` は PostgreSQL のテーブル名、`identity` と `active` の値は Drizzle の列のプロパティ名です。ログイン時に ID トークンの `iss` と `sub` で有効な利用者を1人に特定します。この2列には一意制約を設定してください。利用者の `id` と `name` には NOT NULL の文字列列が必要です。
+- `role.via` は利用者からロールへの単一列の外部キーです。`role.field` には参照先のテーブル名と Drizzle の列名を `roles.code` の形式で指定します。API はリクエスト時、Worker はユーザーとして処理するときに有効状態と最新のロールを確認します。
+- `graphql.expose` には、自動 CRUD の対象にする `graphql.schema` 内の物理テーブル名を列挙します。API とスキーマ出力の両方に適用します。空配列なら対象は0件です。指定漏れや重複はエラーになり、Drizzle の定義や移行済み DB にないテーブルも公開できません。
+- 公開したテーブル間で関連フィールドを生成します。参照先を公開しなくても、公開元の外部キー列は残ります。カスタム Resolver や Worker の DB 操作は `graphql.dbRole` の権限と RLS で制御してください。`expose` は DB の権限を変更しません。
+
+**v0.19 からの移行**　従来の `auth.appId` と同じ値を `name` に設定し、`auth.users` と `auth.roles` の代わりに上の `userProfile` で対応関係を指定します。`engine` は `graphql`、`engine.role` は `graphql.dbRole` に変更し、`expose` を追加して `worker.name` を削除します。旧 Worker 名が `<name>-worker` と異なる場合は、切り替え前に実行中のジョブを確認してください。`config.authTables()` を使ったスクリプトは `users.table` と `roles.table` で Drizzle のテーブルを参照できます。
+
 | コマンド | 処理 |
 | --- | --- |
 | `felix generate --name initial` | Drizzle Kit で移行 SQL を生成 |
-| `felix migrate` | SQL を適用。worker 設定があれば DBOS を初期化し、engine.role にキュー登録用の権限を付与 |
+| `felix migrate` | SQL を適用。worker 設定があれば DBOS を初期化し、graphql.dbRole にキュー登録用の権限を付与 |
 | `felix start` | OIDC 認証と GraphQL API を起動 |
 | `felix worker` | Workflow と Schedule を読み込み、DBOS Worker を起動 |
 | `felix export-schema` | PostGraphile の `exportSchemaSDLPath` で `webDir/schema.graphql` に出力（既定は設定ファイルから見た `../web`） |
@@ -64,7 +89,7 @@ export default defineConfig({
 
 ## 業務用の Query を追加する
 
-テーブルの取得や関連の参照には PostGraphile が生成する Query を使えます。集計などの読み取り処理は `engine.resolvers` に含まれるファイルで `defineQuery` を default export します。たとえば顧客別の請求件数と合計金額を返す場合は、`apps/api/src/resolvers/invoiceStats.ts` を追加します。
+テーブルの取得や関連の参照には PostGraphile が生成する Query を使えます。集計などの読み取り処理は `graphql.resolvers` に含まれるファイルで `defineQuery` を default export します。たとえば顧客別の請求件数と合計金額を返す場合は、`apps/api/src/resolvers/invoiceStats.ts` を追加します。
 
 ```ts
 import { defineQuery, nullable } from "@felix/sdk";
@@ -132,7 +157,7 @@ query CustomerInvoiceStats($customerId: UUID!) {
 
 ## 業務用の Mutation を追加する
 
-`engine.resolvers` に含まれるファイルで `defineMutation` を default export します。以下は顧客の連絡先を更新する例です。
+`graphql.resolvers` に含まれるファイルで `defineMutation` を default export します。以下は顧客の連絡先を更新する例です。
 
 ```ts
 import { defineMutation, nullable } from "@felix/sdk";
@@ -227,7 +252,7 @@ export const dailyReport = defineWorkflow({
 
 `ctx.step` の試行回数は既定で1回です。再試行する処理は同じ入力で複数回実行しても安全にしてください。子 Workflow は戻り値の関数を直接呼び出せます。
 
-Worker に `IDP_ISSUER` は不要です。API は従来どおり発行元を照合します。`ctx.activeUserIds()` は発行元を問わず、設定したテーブル内で有効かつロールがある全ユーザーの ID を返します。`ctx.asUser` は実行時にユーザーとロールを照合し、`engine.role` で RLS を適用します。どちらも独立したステップなので `ctx.step` で囲む必要はありません。完了済みステップの復旧時は保存した結果を使います。
+Worker に `IDP_ISSUER` は不要です。API は従来どおり発行元を照合します。`ctx.activeUserIds()` は発行元を問わず、設定したテーブル内で有効かつロールがある全ユーザーの ID を返します。`ctx.asUser` は実行時にユーザーとロールを照合し、`graphql.dbRole` で RLS を適用します。どちらも独立したステップなので `ctx.step` で囲む必要はありません。完了済みステップの復旧時は保存した結果を使います。
 
 ```ts
 export const invoiceReport = defineWorkflow({
@@ -278,12 +303,13 @@ packages/
 │   ├── query.ts                    # 読み取り専用の Query と返却型を登録する
 │   ├── mutation.ts                 # Mutation を登録し、同じトランザクションの db・user・enqueue を渡す
 │   ├── permissions.ts              # 共通の権限定義から RLS ポリシーと操作可否の判定条件を作る
-│   ├── tableRegistry.ts            # Drizzle のテーブルを収集し、認証用テーブルの必須列と型を検証する
+│   ├── tableRegistry.ts            # Drizzle のテーブルを収集し、認証列とロールの外部キーを解決する
 │   ├── workflow.ts                 # Workflow の登録、ステップの実行と再試行を管理する
 │   ├── schedule.ts                 # 定期実行の時刻と対象 Workflow を登録する
 │   └── worker.ts                   # Workflow と Schedule を読み込み、DBOS Worker を起動・停止する
 ├── engine/
 │   ├── index.ts                    # PostGraphile のスキーマ出力を設定し、RLS 用にユーザー ID とロールを渡す
+│   ├── exposedTablesPlugin.ts      # graphql.expose にないテーブルを PostGraphile の自動生成から外す
 │   ├── httpServer.ts               # Hono に認証と GraphQL のルートを登録し、リクエストの送信元を検証する
 │   └── viewerPermissionsPlugin.ts  # 操作可否を返す viewerCanXXX フィールドを GraphQL に追加する
 └── auth/
@@ -301,6 +327,6 @@ npm run build
 npm pack
 ```
 
-ビルド後に `node tests/fields.ts` で列の型と必須指定を検証できます。`tests/query.ts` は PostgreSQL 17 を使って RLS、Query の書き込み拒否、Mutation の更新と戻り値、権限エラー時のロールバックを検証します。スキーマとロールを作成できる専用のテスト DB を `FELIX_TEST_DATABASE_URL` に指定し、`node tests/query.ts` を実行してください。
+ビルド後に `node tests/fields.ts` で列の型と必須指定を検証できます。`tests/config.ts` は認証列のマッピング、Worker のロール、公開テーブルの切り替えを検証します。`tests/query.ts` は PostgreSQL 17 を使って RLS、Query の書き込み拒否、Mutation の更新と戻り値、権限エラー時のロールバックを検証します。スキーマとロールを作成できる専用のテスト DB を `FELIX_TEST_DATABASE_URL` に指定し、`node tests/config.ts` と `node tests/query.ts` を実行してください。
 
 リリース時は package.json とロックファイルのバージョンを更新し、対応する Git タグの GitHub Release に npm pack の成果物を添付します。

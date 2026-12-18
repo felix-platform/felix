@@ -12,8 +12,8 @@ export function createWorkerDb(url: string, tables: AuthTables, role: string) {
     async activeUserIds() {
       const rows = await db
         .select({ id: users.id })
-        .from(users)
-        .innerJoin(roles, joinRole)
+        .from(users.table)
+        .innerJoin(roles.table, joinRole)
         .where(active)
         .orderBy(users.id);
       return rows.map((row) => row.id);
@@ -24,8 +24,8 @@ export function createWorkerDb(url: string, tables: AuthTables, role: string) {
         async (tx) => {
           const [user] = await tx
             .select({ id: users.id, role: roles.code })
-            .from(users)
-            .innerJoin(roles, joinRole)
+            .from(users.table)
+            .innerJoin(roles.table, joinRole)
             .where(and(eq(users.id, id), active));
           if (!user?.role) throw Error("Inactive or unknown user");
           await tx.execute(sql`set local role ${sql.identifier(role)}`);
