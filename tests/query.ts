@@ -1,0 +1,217 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { count, eq, gte, sum } from "drizzle-orm";
+import { integer, pgSchema, text } from "drizzle-orm/pg-core";
+import { Hono } from "hono";
+import { Client } from "pg";
+import { defineMutation, defineQuery } from "@felix/sdk";
+import { createEngine, startServer } from "../dist/engine/index.js";
+
+const connectionString = process.env.FELIX_TEST_DATABASE_URL;
+if (!connectionString)
+  throw Error("Set FELIX_TEST_DATABASE_URL to a disposable test database");
+const schema = "test_" + randomBytes(8).toString("hex");
+const role = schema + "_user";
+const invoices = pgSchema(schema).table("invoices", {
+  id: integer().primaryKey(),
+  owner: text().notNull(),
+  amount: integer().notNull(),
+});
+
+defineQuery({
+  name: "invalidResult",
+  table: "invoices",
+  returns: { count: "Int!" },
+  // @ts-expect-error GraphQL Int requires a number.
+  async resolve() {
+    return { count: "1" };
+  },
+});
+
+const stats = defineQuery({
+  name: "invoiceStats",
+  table: "invoices",
+  input: { min: "Int!", label: "String" },
+  returns: {
+    count: "Int!",
+    total: "String!",
+    label: "String",
+    user: "String!",
+    role: "String!",
+  },
+  async resolve({ min, label }, ctx) {
+    assert.equal("enqueue" in ctx, false);
+    const [row] = await ctx.db
+      .select({ count: count(), total: sum(invoices.amount) })
+      .from(invoices)
+      .where(gte(invoices.amount, min));
+    return {
+      count: row.count,
+      total: row.total ?? "0",
+      label: label ?? null,
+      user: ctx.user.id,
+      role: ctx.user.role,
+    };
+  },
+});
+
+const entries = defineQuery({
+  name: "invoiceEntries",
+  table: "invoices",
+  returns: [{ amount: "Int!" }],
+  async resolve(_, { db }) {
+    return db
+      .select({ amount: invoices.amount })
+      .from(invoices)
+      .orderBy(invoices.id);
+  },
+});
+
+const readOnly = defineQuery({
+  name: "isReadOnly",
+  table: "invoices",
+  returns: "Boolean!",
+  async resolve(_, { db }) {
+    try {
+      // @ts-expect-error Force a write to verify PostgreSQL also rejects it.
+      await db.update(invoices).set({ amount: 999 }).where(eq(invoices.id, 1));
+      return false;
+    } catch (error) {
+      const cause = error instanceof Error ? error.cause : error;
+      return (cause as { code?: string })?.code === "25006";
+    }
+  },
+});
+
+const change = defineMutation({
+  name: "changeAmount",
+  table: "invoices",
+  input: { amount: "Int!" },
+  returns: "Boolean!",
+  async resolve({ amount }, { db }) {
+    const rows = await db
+      .update(invoices)
+      .set({ amount })
+      .where(eq(invoices.id, 1))
+      .returning();
+    return rows.length === 1;
+  },
+});
+
+const client = new Client({ connectionString });
+await client.connect();
+try {
+  await client.query(`
+    CREATE ROLE ${role} NOLOGIN NOBYPASSRLS;
+    CREATE SCHEMA ${schema};
+    CREATE TABLE ${schema}.invoices (id integer PRIMARY KEY, owner text NOT NULL, amount integer NOT NULL);
+    INSERT INTO ${schema}.invoices VALUES (1,'a',10),(2,'a',20),(3,'b',100);
+    GRANT USAGE ON SCHEMA ${schema} TO ${role};
+    GRANT SELECT,UPDATE ON ${schema}.invoices TO ${role};
+    ALTER TABLE ${schema}.invoices ENABLE ROW LEVEL SECURITY;
+    CREATE POLICY own ON ${schema}.invoices USING (owner = current_setting('app.owner',true));
+  `);
+  const engine = createEngine({
+    schema,
+    role,
+    connectionString,
+    plugins: [stats, entries, readOnly, change],
+  });
+  try {
+    const origin = "http://localhost:5173";
+    const server = await startServer({
+      port: 0,
+      engine,
+      auth: {
+        origin,
+        routes: new Hono(),
+        async middleware(c, next) {
+          const id = c.req.header("x-test-user");
+          if (!id) return c.body(null, 401);
+          c.set("user", { id, role: "MEMBER" });
+          await next();
+        },
+      },
+    });
+    try {
+      if (!server.listening) await once(server, "listening");
+      const address = server.address();
+      assert(address && typeof address !== "string");
+      const url = "http://127.0.0.1:" + address.port + "/graphql";
+      async function request(id: string, query: string, variables = {}) {
+        return fetch(url, {
+          method: "POST",
+          headers: {
+            origin,
+            "Content-Type": "application/json",
+            "x-test-user": id,
+          },
+          body: JSON.stringify({ query, variables }),
+        });
+      }
+      const query = `query Stats($input: InvoiceStatsInput!) {
+        invoiceStats(input:$input) { count total label user role }
+        upper: invoiceStats(input:{min:15,label:"high"}) { total label }
+        invoiceEntries { amount }
+        isReadOnly
+      }`;
+      const [a, b] = await Promise.all([
+        request("a", query, { input: { min: 0 } }),
+        request("b", query, { input: { min: 101, label: null } }),
+      ]);
+      assert.deepEqual(await a.json(), {
+        data: {
+          invoiceStats: {
+            count: 2,
+            total: "30",
+            label: null,
+            user: "a",
+            role: "MEMBER",
+          },
+          upper: { total: "20", label: "high" },
+          invoiceEntries: [{ amount: 10 }, { amount: 20 }],
+          isReadOnly: true,
+        },
+      });
+      assert.deepEqual(await b.json(), {
+        data: {
+          invoiceStats: {
+            count: 0,
+            total: "0",
+            label: null,
+            user: "b",
+            role: "MEMBER",
+          },
+          upper: { total: "100", label: "high" },
+          invoiceEntries: [{ amount: 100 }],
+          isReadOnly: true,
+        },
+      });
+      assert.equal((await request("", query)).status, 401);
+      const invalid = await request("a", query, { input: {} });
+      assert.ok((await invalid.json()).errors?.length);
+      const update = await request(
+        "a",
+        "mutation { changeAmount(input:{amount:25}) }",
+      );
+      assert.deepEqual(await update.json(), { data: { changeAmount: true } });
+      const after = await request("a", "{ invoiceEntries {amount} }");
+      assert.deepEqual(await after.json(), {
+        data: { invoiceEntries: [{ amount: 25 }, { amount: 20 }] },
+      });
+    } finally {
+      server.close();
+    }
+  } finally {
+    await engine.release();
+  }
+} finally {
+  try {
+    await client.query(
+      `DROP SCHEMA IF EXISTS ${schema} CASCADE; DROP ROLE IF EXISTS ${role}`,
+    );
+  } finally {
+    await client.end();
+  }
+}

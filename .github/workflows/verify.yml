@@ -5,6 +5,18 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: felix_test
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -13,13 +25,19 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
+      - run: npm run build
+      - name: Verify workflow and query contracts
+        env:
+          FELIX_TEST_DATABASE_URL: postgresql://postgres:felix_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
+        run: |
+          node_modules/.bin/tsc --strict --skipLibCheck --noEmit --module nodenext --target es2022 tests/workflow.ts tests/query.ts
+          node tests/workflow.ts
+          node tests/query.ts
       - name: Install the distribution in a separate app
         run: |
           archive=$(npm pack --silent)
-          node_modules/.bin/tsc --strict --skipLibCheck --noEmit --module nodenext --target es2022 tests/workflow.ts
-          node tests/workflow.ts
           app=$(mktemp -d)
           npm install --prefix "$app" "$PWD/$archive"
           cd "$app"
-          node --input-type=module -e 'import { defineConfig, definePermissions, defineMutation, defineWorkflow, defineSchedule, createDrizzle } from "@felix/sdk"'
+          node --input-type=module -e 'import { defineConfig, definePermissions, defineMutation, defineQuery, defineWorkflow, defineSchedule, createDrizzle } from "@felix/sdk"'
           node_modules/.bin/felix --help

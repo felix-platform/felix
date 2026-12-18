@@ -3,31 +3,19 @@ import { context } from "postgraphile/grafast";
 import { extendSchema } from "postgraphile/utils";
 import { sideEffectWithPgClient } from "postgraphile/@dataplan/pg";
 import { createDrizzle } from "../engine/drizzle.js";
-
-type Scalar = {
-  Boolean: boolean;
-  Int: number;
-  Float: number;
-  String: string;
-  UUID: string;
-  Date: string;
-};
-type Field = keyof Scalar | `${keyof Scalar}!`;
-type Value<F extends Field> = F extends `${infer S extends keyof Scalar}!`
-  ? Scalar[S]
-  : F extends keyof Scalar
-    ? Scalar[F] | null
-    : never;
-type Input = Record<string, Field>;
-type Args<I extends Input> = {
-  [K in keyof I as I[K] extends keyof Scalar ? never : K]: Value<I[K]>;
-} & {
-  [K in keyof I as I[K] extends keyof Scalar ? K : never]?: Value<I[K]>;
-};
+import {
+  currentUser,
+  typePrefix,
+  fieldDefinitions,
+  type Field,
+  type Input,
+  type Args,
+  type Value,
+} from "./resolver.js";
 
 type MutationContext = {
   db: ReturnType<typeof createDrizzle>;
-  user: { id: string; role: string };
+  user: ReturnType<typeof currentUser>;
   enqueue<A extends unknown[]>(
     workflow: Workflow<A, unknown>,
     ...args: NoInfer<A>
@@ -59,10 +47,8 @@ export function defineMutation<const I extends Input, R extends Field>({
   resolve: (input: Args<I>, ctx: MutationContext) => Promise<Value<R>>;
   onForbidden?: () => Value<R>;
 }): GraphileConfig.Plugin {
-  const type = name.charAt(0).toUpperCase() + name.slice(1) + "Input";
-  const fields = Object.entries(input)
-    .map(([key, field]) => key + ": " + field)
-    .join("\n");
+  const type = typePrefix(name) + "Input";
+  const fields = fieldDefinitions(input);
   return extendSchema(({ pgResources }) => {
     const resource = pgResources[table];
     if (!resource) throw Error("Unknown GraphQL resource " + table);
@@ -79,14 +65,12 @@ export function defineMutation<const I extends Input, R extends Field>({
                 resource.executor,
                 [args.getRaw("input"), context()],
                 async (client, [raw, ctx]) => {
-                  const id = ctx.pgSettings?.["app.owner"];
-                  const role = ctx.pgSettings?.["app.user_role"];
-                  if (!id || !role) throw Error("Authentication required");
+                  const user = currentUser(ctx);
                   try {
                     return await client.withTransaction(async (tx) =>
                       resolve(raw as Args<I>, {
                         db: createDrizzle(tx),
-                        user: { id, role },
+                        user,
                         async enqueue(workflow, ...args) {
                           if (!ctx.dbos) throw Error("DBOS client unavailable");
                           await ctx.dbos.enqueueInTransaction(

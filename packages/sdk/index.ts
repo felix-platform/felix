@@ -1,3 +1,4 @@
+export { defineQuery } from "./query.js";
 export { defineWorkflow } from "./workflow.js";
 export { defineSchedule } from "./schedule.js";
 export { defineMutation } from "./mutation.js";

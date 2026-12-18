@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.7.0/felix-sdk-0.7.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.8.0/felix-sdk-0.8.0.tgz
 npx felix --help
 ```
 
@@ -43,6 +43,46 @@ export default defineConfig({
 | `felix codegen` | スキーマ出力後に webDir の codegen.ts で GraphQL Code Generator を実行 |
 
 移行にはアプリ側に `drizzle-kit`、型生成には Web 側に `@graphql-codegen/cli` が必要です。認証には [Felix IdP](https://github.com/felix-platform/felix-idp) などの OIDC プロバイダーを使います。[設定例と必要な環境変数](https://github.com/felix-platform/felix-sample-app#felix-idp-の接続設定) を参照してください。
+
+## 業務用の Query を追加する
+
+テーブルの取得や関連の参照には PostGraphile が生成する Query を使えます。集計などの読み取り処理は `engine.resolvers` に含まれるファイルで `defineQuery` を default export します。たとえば顧客別の請求件数と合計金額を返す場合は、`apps/api/src/resolvers/invoiceStats.ts` を追加します。
+
+```ts
+import { defineQuery } from "@felix/sdk";
+import { count, eq, sum } from "drizzle-orm";
+import { invoices } from "../db/invoices.ts";
+
+export default defineQuery({
+  name: "invoiceStats",
+  table: "invoices",
+  input: { customerId: "UUID!" },
+  returns: { invoiceCount: "Int!", totalYen: "String!" },
+  async resolve({ customerId }, { db }) {
+    const [row] = await db
+      .select({ invoiceCount: count(), totalYen: sum(invoices.amount) })
+      .from(invoices)
+      .where(eq(invoices.customerId, customerId));
+    return { invoiceCount: row.invoiceCount, totalYen: row.totalYen ?? "0" };
+  },
+});
+```
+
+`felix codegen` で以下の操作からクライアントの型を生成できます。`input` の型名はフィールド名の先頭を大文字にして `Input` を付けたものです。
+
+```graphql
+query InvoiceStats($input: InvoiceStatsInput!) {
+  invoiceStats(input: $input) {
+    invoiceCount
+    totalYen
+  }
+}
+```
+
+- `table` は PostGraphile の接続に使うリソース名です。認証済みの `ctx.user.id` と `ctx.user.role` が RLS に適用されます。上の例では対象の顧客に参照できる請求書がない場合、件数は 0、金額は文字列の `"0"` です。
+- `input` を省略すると引数なしの Query になります。指定すると `input` オブジェクトが必須になり、末尾に `!` のない項目は省略または null を指定できます。
+- `returns` は単一の値（`"Int!"`）、フラットなオブジェクト（例では `InvoiceStatsResult!`）、またはそれらの一覧（`[{ amount: "Int!" }]` など）を指定できます。オブジェクトと一覧は非 null です。フィールドのスカラー型は Mutation と共通です。
+- `ctx.db` は読み取り専用トランザクション上の Drizzle です。型として公開するのは `select`、`selectDistinct`、`selectDistinctOn` です。更新や `ctx.enqueue` は Mutation で行います。
 
 ## 業務用の Mutation を追加する
 
@@ -128,7 +168,7 @@ export default defineSchedule({
 
 ## SDK の開発
 
-3つのモジュールをまとめて `@felix/sdk` として配布します。アプリからは `defineConfig`、`definePermissions`、`defineMutation`、`defineWorkflow`、`defineSchedule`、`createDrizzle` をインポートできます。
+3つのモジュールをまとめて `@felix/sdk` として配布します。アプリからは `defineConfig`、`definePermissions`、`defineQuery`、`defineMutation`、`defineWorkflow`、`defineSchedule`、`createDrizzle` をインポートできます。
 
 ### ディレクトリ構成と各ファイルの役割
 
@@ -142,6 +182,8 @@ packages/
 │   ├── loadEngine.ts               # Resolver と権限定義を読み込み、エンジンの設定を組み立てる
 │   ├── workerDb.ts                 # Worker の DB 接続を管理し、読み取り専用トランザクションで RLS を適用する
 │   ├── moduleDiscovery.ts          # 設定のパスパターンに一致するファイルを重複なく列挙する
+│   ├── resolver.ts                 # Query と Mutation の GraphQL 入力定義、型、実行ユーザーの取得を共通化する
+│   ├── query.ts                    # 読み取り専用の Query と返却型を登録する
 │   ├── mutation.ts                 # Mutation の入力型を作り、同じトランザクションの db・user・enqueue を渡す
 │   ├── permissions.ts              # 共通の権限定義から RLS ポリシーと操作可否の判定条件を作る
 │   ├── tableRegistry.ts            # Drizzle のテーブルを収集し、認証用テーブルの必須列と型を検証する
@@ -168,5 +210,7 @@ npm run lint
 npm run build
 npm pack
 ```
+
+`tests/query.ts` は PostgreSQL 17 を使って RLS、Query の書き込み拒否、Mutation の更新を検証します。スキーマとロールを作成できる専用のテスト DB を `FELIX_TEST_DATABASE_URL` に指定し、ビルド後に `node tests/query.ts` を実行してください。
 
 リリース時は package.json とロックファイルのバージョンを更新し、対応する Git タグの GitHub Release に npm pack の成果物を添付します。
