@@ -7,18 +7,21 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.21.0/felix-sdk-0.21.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.22.0/felix-sdk-0.22.0.tgz
 npx felix --help
 ```
 
 ```ts
 import { defineConfig } from "@felix/sdk";
+import { pgSchema } from "drizzle-orm/pg-core";
+
+export const db = pgSchema("crm");
 
 export default defineConfig({
   name: "crm",
   db: {
     dialect: "postgresql",
-    schema: ["./src/db/*.ts"],
+    schema: ["./felix.config.ts", "./src/db/tables/*.ts"],
     out: "./migrations",
     dbCredentials: { url: process.env.DATABASE_URL! },
   },
@@ -32,7 +35,7 @@ export default defineConfig({
     },
   },
   graphql: {
-    schema: "crm",
+    schema: db.schemaName,
     dbRole: "app_user",
     expose: ["customers", "invoices"],
     resolvers: ["./src/resolvers/**/*.ts"],
@@ -74,7 +77,8 @@ export default defineConfig({
 
 ```ts
 import { definePermissions } from "@felix/sdk";
-import { pgSchema, text, uuid } from "drizzle-orm/pg-core";
+import { text, uuid } from "drizzle-orm/pg-core";
+import { db } from "../../../felix.config.ts";
 
 const permissions = definePermissions({
   table: "customers",
@@ -87,7 +91,7 @@ const permissions = definePermissions({
   },
 });
 
-export const customers = pgSchema("crm").table(
+export const customers = db.table(
   "customers",
   { id: uuid().primaryKey(), owner: text().notNull() },
   (t) => [...permissions.policies(t)],
@@ -98,6 +102,27 @@ export const customers = pgSchema("crm").table(
 - API 起動時とスキーマ出力時に SDK がテーブルに付いた権限を検出します。例では `graphql.expose` に含めた `customers` に `viewerCanDelete` が追加されます。`update` からは `viewerCanUpdate`、`update.actions.Approve` からは `viewerCanApprove` が生成されます。
 - `table` は物理テーブル名に合わせます。同じテーブルに異なる定義を複数付けるとエラーになります。通常の `pgPolicy` も併用できます。
 - 従来の `graphql.permissions` による別ファイル指定も使えます。テーブル側ですでに `...permissions.policies(t)` を適用していれば、定義を移してパス指定を削除できます。移動だけなら DB の変更はありません。
+
+### 権限ルールから別のテーブルを参照する
+
+`rules` の `sql` に Drizzle の PostgreSQL テーブルを直接渡せます。例えば [請求書](https://github.com/felix-platform/felix-sample-app/blob/main/apps/api/src/db/tables/invoices.ts) の参照範囲を、実行ユーザーが閲覧できる顧客に限定する場合は、次のように記述します。
+
+```ts
+import { definePermissions } from "@felix/sdk";
+import { customers } from "./customers.ts";
+
+const permissions = definePermissions({
+  table: "invoices",
+  rules: ({ sql, record }) => ({
+    scope: {
+      name: "own_invoices",
+      using: sql`exists (select 1 from ${customers} c where c.id = ${record.customerId})`,
+    },
+  }),
+});
+```
+
+`${customers}` はスキーマ名とテーブル名を個別に引用した `"crm"."customers"` に展開されます。RLS と `viewerCan...` の条件で同じ書き方を使えます。参照先には実行ロールの SELECT 権限が必要で、参照先の RLS も適用されます。既存の SQL を置き換えたら、`felix generate` で引用符の変更を含むポリシー差分を確認してください。
 
 ## Drizzle の列から GraphQL の型を取得する
 
@@ -357,6 +382,6 @@ npm run build
 npm pack
 ```
 
-ビルド後に `node tests/fields.ts` で列の型と必須指定を検証できます。`node tests/permissions.ts` はポリシーの自動検出と重複の拒否を確認します。`tests/config.ts` は認証列のマッピング、Worker のロール、公開テーブルの切り替えを検証します。`tests/query.ts` は PostgreSQL 17 を使って RLS、Query の書き込み拒否、Mutation の更新と戻り値、権限エラー時のロールバックを検証します。スキーマとロールを作成できる専用のテスト DB を `FELIX_TEST_DATABASE_URL` に指定し、`node tests/config.ts` と `node tests/query.ts` を実行してください。
+ビルド後に `node tests/fields.ts` で列の型と必須指定を検証できます。`node tests/permissions.ts` はポリシーの自動検出、重複の拒否、テーブル参照の SQL 生成を確認します。`tests/config.ts` は認証列のマッピング、Worker のロール、公開テーブルの切り替えを検証します。`tests/query.ts` は PostgreSQL 17 を使って RLS、Query の書き込み拒否、Mutation の更新と戻り値、権限エラー時のロールバックを検証します。スキーマとロールを作成できる専用のテスト DB を `FELIX_TEST_DATABASE_URL` に指定し、`node tests/config.ts` と `node tests/query.ts` を実行してください。
 
 リリース時は package.json とロックファイルのバージョンを更新し、対応する Git タグの GitHub Release に npm pack の成果物を添付します。

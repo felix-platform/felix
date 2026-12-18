@@ -1,15 +1,21 @@
-import type { PgColumn } from "drizzle-orm/pg-core";
+import {
+  getTableConfig,
+  type PgColumn,
+  type PgTable,
+} from "drizzle-orm/pg-core";
 import { extendSchema } from "postgraphile/utils";
 import { TYPES, type PgClassSingleStep } from "postgraphile/@dataplan/pg";
 import { sql, type SQL } from "postgraphile/pg-sql2";
 
 type Expression = (alias: SQL) => SQL;
 
+export type PermissionSql<T> = (
+  strings: TemplateStringsArray,
+  ...values: (T | PgTable)[]
+) => T;
+
 export type ViewerPermissions = (
-  fragment: (
-    strings: TemplateStringsArray,
-    ...values: Expression[]
-  ) => Expression,
+  fragment: PermissionSql<Expression>,
   column: (column: PgColumn) => Expression,
 ) => Record<string, Record<string, Expression>>;
 
@@ -18,9 +24,17 @@ export function createViewerPlugin(
   exposed: ReadonlySet<string>,
 ) {
   const permissions = viewerPermissions(
-    (strings, ...values) =>
-      (alias) =>
-        sql(strings, ...values.map((value) => value(alias))),
+    (strings, ...values) => {
+      const expressions = values.map((value) => {
+        if (typeof value === "function") return value;
+        const { schema, name } = getTableConfig(value);
+        const table = schema
+          ? sql.identifier(schema, name)
+          : sql.identifier(name);
+        return () => table;
+      });
+      return (alias) => sql(strings, ...expressions.map((expr) => expr(alias)));
+    },
     (column) => (alias) => sql`${alias}.${sql.identifier(column.name)}`,
   );
 

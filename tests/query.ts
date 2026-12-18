@@ -4,13 +4,28 @@ import { once } from "node:events";
 import { readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { avg, count, eq, gte, max, min, sql, sum } from "drizzle-orm";
+import {
+  avg,
+  count,
+  eq,
+  getTableColumns,
+  gte,
+  max,
+  min,
+  sql,
+  sum,
+} from "drizzle-orm";
 import { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { integer, pgSchema, text } from "drizzle-orm/pg-core";
 import { printSchema } from "graphql";
 import { Hono } from "hono";
 import { Client } from "pg";
-import { defineMutation, defineQuery, nullable } from "@felix/sdk";
+import {
+  defineMutation,
+  definePermissions,
+  defineQuery,
+  nullable,
+} from "@felix/sdk";
 import { createEngine, startServer } from "../dist/engine/index.js";
 
 const connectionString = process.env.FELIX_TEST_DATABASE_URL;
@@ -23,6 +38,25 @@ const invoices = pgSchema(schema).table("invoices", {
   id: integer().primaryKey(),
   owner: text().notNull(),
   amount: integer().notNull(),
+});
+const reviewers = pgSchema(schema).table("Approval.Users", {
+  owner: text().primaryKey(),
+});
+const invoiceAccess = definePermissions({
+  table: "invoices",
+  rules({ sql, record, user }) {
+    const own = sql`${record.owner} = ${user.id}`;
+    const reviewer = sql`exists (select 1 from ${reviewers} r where r.owner = ${record.owner})`;
+    return {
+      scope: { name: "own", using: own },
+      update: {
+        name: "edit",
+        using: own,
+        withCheck: own,
+        actions: { Approve: { allow: reviewer, withCheck: own } },
+      },
+    };
+  },
 });
 const totals = {
   count: count(),
@@ -260,6 +294,9 @@ try {
     CREATE TABLE ${schema}.invoices (id integer PRIMARY KEY, owner text NOT NULL, amount integer NOT NULL);
     INSERT INTO ${schema}.invoices VALUES (1,'a',10),(2,'a',20),(3,'b',100),
       (4,'c',2147483647),(5,'c',2147483647);
+    CREATE TABLE ${schema}."Approval.Users" (owner text PRIMARY KEY);
+    INSERT INTO ${schema}."Approval.Users" VALUES ('a');
+    GRANT SELECT ON ${schema}."Approval.Users" TO ${role};
     GRANT USAGE ON SCHEMA ${schema} TO ${role};
     GRANT SELECT,UPDATE ON ${schema}.invoices TO ${role};
     ALTER TABLE ${schema}.invoices ENABLE ROW LEVEL SECURITY;
@@ -269,6 +306,7 @@ try {
     schema,
     dbRole: role,
     expose: ["invoices"],
+    permissions: invoiceAccess.viewer(getTableColumns(invoices)),
     connectionString,
     exportSchemaSDLPath,
     plugins: [
@@ -320,6 +358,20 @@ try {
             "x-test-user": id,
           },
           body: JSON.stringify({ query, variables }),
+        });
+      }
+      const canApprove = "{ allInvoices { nodes { viewerCanApprove } } }";
+      for (const [user, expected] of [
+        ["a", [true, true]],
+        ["b", [false]],
+      ] as const) {
+        const result = await request(user, canApprove);
+        assert.deepEqual(await result.json(), {
+          data: {
+            allInvoices: {
+              nodes: expected.map((viewerCanApprove) => ({ viewerCanApprove })),
+            },
+          },
         });
       }
       const query = `query Stats($input: InvoiceStatsInput!) {

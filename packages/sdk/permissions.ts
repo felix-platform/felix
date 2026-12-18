@@ -5,13 +5,15 @@ import {
   type PgColumn,
   type PgPolicy,
 } from "drizzle-orm/pg-core";
-import type { createEngine } from "../engine/index.js";
+import type {
+  PermissionSql,
+  ViewerPermissions,
+} from "../engine/viewerPermissionsPlugin.js";
 import type { Tables } from "./tableRegistry.js";
 import { findModuleFiles } from "./moduleDiscovery.js";
 
-type Viewer = NonNullable<Parameters<typeof createEngine>[0]["permissions"]>;
 type Context<T> = {
-  sql: (strings: TemplateStringsArray, ...values: T[]) => T;
+  sql: PermissionSql<T>;
   record: Record<string, T>;
   user: { id: T; role: T };
 };
@@ -115,7 +117,7 @@ export function definePermissions(definition: Definition) {
         );
       return policies;
     },
-    viewer(columns: Columns): Viewer {
+    viewer(columns: Columns): ViewerPermissions {
       return (fragment, column) => ({
         [definition.table]: evaluate(definition, columns, fragment, column)
           .viewer,
@@ -130,7 +132,7 @@ export async function loadPermissions(
   tables: Tables,
   schema: string,
   cwd: string,
-): Promise<Viewer | undefined> {
+): Promise<ViewerPermissions | undefined> {
   const definitions = new Map<string, Permissions>();
   function register(permissions: Permissions) {
     const existing = definitions.get(permissions.table);
@@ -166,7 +168,7 @@ export async function loadPermissions(
     return permissions.viewer(getTableColumns(table));
   });
   return (fragment, column) => {
-    const result: ReturnType<Viewer> = {};
+    const result: ReturnType<ViewerPermissions> = {};
     for (const provide of providers)
       Object.assign(result, provide(fragment, column));
     return result;
