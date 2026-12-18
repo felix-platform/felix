@@ -1,3 +1,4 @@
+export { defineMutation } from "./mutation.js";
 export { createDrizzle } from "../engine/index.js";
 export { definePermissions } from "./permissions.js";
 import { loadPermissions } from "./permissions.js";

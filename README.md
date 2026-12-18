@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.2.0/felix-sdk-0.2.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.3.0/felix-sdk-0.3.0.tgz
 npx felix --help
 ```
 
@@ -44,9 +44,42 @@ export default defineConfig({
 
 移行にはアプリ側に `drizzle-kit`、型生成には Web 側に `@graphql-codegen/cli` が必要です。認証には [Felix IdP](https://github.com/felix-platform/felix-idp) などの OIDC プロバイダーを使います。[設定例と必要な環境変数](https://github.com/felix-platform/felix-sample-app#felix-idp-の接続設定) を参照してください。
 
+## 業務用の Mutation を追加する
+
+`engine.resolvers` に含まれるファイルで `defineMutation` を default export します。以下は顧客の連絡先を更新する例です。
+
+```ts
+import { defineMutation } from "@felix/sdk";
+import { eq } from "drizzle-orm";
+import { customers } from "../db/customers.ts";
+
+export default defineMutation({
+  name: "changeContact",
+  table: "customers",
+  input: { id: "UUID!", contact: "String!" },
+  returns: "Boolean!",
+  onForbidden: () => false,
+  async resolve(input, ctx) {
+    const rows = await ctx.db.update(customers)
+      .set({ contact: input.contact })
+      .where(eq(customers.id, input.id))
+      .returning({ id: customers.id });
+    return rows.length === 1;
+  },
+});
+```
+
+`table` は PostGraphile の接続を選ぶためのリソース名です。操作の可否は PostgreSQL の権限と RLS が判定します。`input` から GraphQL の入力型と引数の TypeScript 型が決まります。入出力には String、UUID、Date、Int、Float、Boolean と、その末尾に `!` を付けた必須型を使えます。
+
+- `ctx.db` は PostGraphile のトランザクション上で動く Drizzle です。
+- `ctx.user.id` と `ctx.user.role` は RLS に渡したログインユーザーの情報です。
+- `await ctx.enqueue<Workflow型>(登録オプション, ...引数)` は同じ接続で DBOS にジョブを登録します。[請求書承認の実装](https://github.com/felix-platform/felix-sample-app/blob/main/apps/api/src/resolvers/approveInvoice.ts) を参照してください。
+
+正常に戻るとコミットします。`false` を返してもロールバックにはなりません。更新を取り消す場合は例外を送出してください。`onForbidden` は権限エラー（SQLSTATE 42501）によるロールバック後に呼ばれます。省略するとエラーをそのまま伝えます。
+
 ## SDK の開発
 
-3つのモジュールをまとめて `@felix/sdk` として配布します。アプリからは `defineConfig`、`definePermissions`、`createDrizzle` をインポートできます。
+3つのモジュールをまとめて `@felix/sdk` として配布します。アプリからは `defineConfig`、`definePermissions`、`defineMutation`、`createDrizzle` をインポートできます。
 
 ### ディレクトリ構成と各ファイルの役割
 
@@ -57,6 +90,7 @@ packages/
 │   ├── cli.ts                      # felix コマンドで設定を読み、起動・移行・型生成を実行する
 │   ├── dbos.ts                     # DBOSClient の作成・破棄、DB 初期化、キュー登録権限の付与、ctx.dbos の型定義を担う
 │   ├── moduleDiscovery.ts          # 設定のパスパターンに一致するファイルを重複なく列挙する
+│   ├── mutation.ts                 # Mutation の入力型を作り、同じトランザクションの db・user・enqueue を渡す
 │   ├── permissions.ts              # 共通の権限定義から RLS ポリシーと操作可否の判定条件を作る
 │   ├── tableRegistry.ts            # Drizzle のテーブルを収集し、認証用テーブルの必須列と型を検証する
 │   └── worker.ts                   # Workflow と Schedule を読み込み、DBOS Worker を起動・停止する
