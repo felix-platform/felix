@@ -1,7 +1,7 @@
 import { constant, context } from "postgraphile/grafast";
 import { extendSchema } from "postgraphile/utils";
 import { loadOneWithPgClient } from "postgraphile/@dataplan/pg";
-import { createDrizzle } from "../engine/drizzle.js";
+import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
   currentUser,
   resolverTypes,
@@ -13,10 +13,7 @@ import {
 } from "./resolver.js";
 
 type QueryContext = {
-  db: Pick<
-    ReturnType<typeof createDrizzle>,
-    "select" | "selectDistinct" | "selectDistinctOn"
-  >;
+  db: Pick<NodePgDatabase, "select" | "selectDistinct" | "selectDistinctOn">;
   user: ReturnType<typeof currentUser>;
 };
 
@@ -67,7 +64,7 @@ export function defineQuery<
                 ],
                 async (client, requests) => {
                   await client.query({ text: "SET TRANSACTION READ ONLY" });
-                  const db = createDrizzle(client);
+                  const db = drizzle(client.rawClient);
                   return Promise.all(
                     requests.map(([raw, ctx]) =>
                       resolve((raw ?? {}) as Args<I>, {

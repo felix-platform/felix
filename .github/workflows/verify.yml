@@ -40,6 +40,12 @@ jobs:
           app=$(mktemp -d)
           npm install --prefix "$app" "$PWD/$archive"
           cd "$app"
-          node --input-type=module -e 'import { defineConfig, definePermissions, defineMutation, defineQuery, defineWorkflow, defineSchedule, nullable } from "@felix/sdk"'
-          node --input-type=module -e 'import assert from "node:assert/strict"; import * as sdk from "@felix/sdk"; assert(!("createDrizzle" in sdk))'
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import * as sdk from "@felix/sdk";
+          assert.deepEqual(Object.keys(sdk).sort(), [
+            "defineConfig", "defineMutation", "definePermissions", "defineQuery",
+            "defineSchedule", "defineWorkflow", "nullable",
+          ]);
+          JS
           node_modules/.bin/felix --help

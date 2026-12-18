@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { avg, count, eq, gte, max, min, sql, sum } from "drizzle-orm";
+import { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { integer, pgSchema, text } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import { Client } from "pg";
@@ -63,6 +64,7 @@ const stats = defineQuery({
   },
   async resolve({ min, label }, ctx) {
     assert.equal("enqueue" in ctx, false);
+    assert.ok(ctx.db instanceof NodePgDatabase);
     const [row] = await ctx.db
       .select(totals)
       .from(invoices)
@@ -173,6 +175,7 @@ const change = defineMutation({
   input: { amount: "Int!" },
   returns: "Boolean!",
   async resolve({ amount }, { db }) {
+    assert.ok(db instanceof NodePgDatabase);
     const rows = await db
       .update(invoices)
       .set({ amount })

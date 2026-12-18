@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.17.0/felix-sdk-0.17.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.18.0/felix-sdk-0.18.0.tgz
 npx felix --help
 ```
 
@@ -128,7 +128,7 @@ query CustomerInvoiceStats($customerId: UUID!) {
 - 全項目が任意なら、呼び出し時に `input` を省略するか `null` を指定すると、`resolve` は空オブジェクトを受け取ります。`input: {}` も使えます。
 - 必須項目（`"UUID!"` など）が1つでもあれば `input` 自体も必須です。末尾に `!` のない項目は引き続き省略または `null` を指定できます。
 - `returns` は単一の値（`"Int!"`）、フラットなオブジェクト、またはそれらの一覧（上の例では `[InvoiceStatsResult!]!`）を指定できます。オブジェクトと一覧は非 null です。フィールドのスカラー型は Mutation と共通です。
-- `ctx.db` は読み取り専用トランザクション上の Drizzle です。型として公開するのは `select`、`selectDistinct`、`selectDistinctOn` です。更新や `ctx.enqueue` は Mutation で行います。
+- Query では PostGraphile の接続を読み取り専用に設定し、`drizzle(client.rawClient)` を `ctx.db` に渡します。型として公開するのは `select`、`selectDistinct`、`selectDistinctOn` です。更新や `ctx.enqueue` は Mutation で行います。
 
 ## 業務用の Mutation を追加する
 
@@ -202,7 +202,7 @@ export default defineMutation({
 
 `table` は PostGraphile の接続を選ぶためのリソース名です。操作の可否は PostgreSQL の権限と RLS が判定します。`input` から GraphQL の入力型と引数の TypeScript 型が決まります。入出力には String、UUID、Date、Int、Float、Boolean と、その末尾に `!` を付けた必須型を使えます。
 
-- `ctx.db` は PostGraphile のトランザクション上で動く Drizzle です。
+- Mutation では PostGraphile の `withTransaction` 内で `drizzle(tx.rawClient)` を `ctx.db` に渡します。トランザクションの開始と終了は PostGraphile が管理するため、Resolver では `ctx.db.transaction()` を呼びません。
 - `ctx.user.id` と `ctx.user.role` は RLS に渡したログインユーザーの情報です。
 - `await ctx.enqueue(workflow, ...引数)` は同じ接続で DBOS にジョブを登録します。[請求書承認の実装](https://github.com/felix-platform/felix-sample-app/blob/main/apps/api/src/resolvers/approveInvoice.ts) を参照してください。
 
@@ -286,7 +286,6 @@ packages/
 │   ├── index.ts                    # PostGraphile を初期化し、RLS 用にユーザー ID とロールを PostgreSQL に渡す
 │   ├── httpServer.ts               # Hono に認証と GraphQL のルートを登録し、リクエストの送信元を検証する
 │   ├── schemaExporter.ts           # GraphQL スキーマをファイルに書き出す
-│   ├── drizzle.ts                  # PostGraphile と同じトランザクションで Drizzle を使えるようにする
 │   └── viewerPermissionsPlugin.ts  # 操作可否を返す viewerCanXXX フィールドを GraphQL に追加する
 └── auth/
     ├── index.ts                    # ログイン・コールバック・ユーザー取得・ログアウトとセッション確認を処理する

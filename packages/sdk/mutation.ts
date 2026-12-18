@@ -2,7 +2,7 @@ import type { Workflow } from "./workflow.js";
 import { context } from "postgraphile/grafast";
 import { extendSchema } from "postgraphile/utils";
 import { sideEffectWithPgClient } from "postgraphile/@dataplan/pg";
-import { createDrizzle } from "../engine/drizzle.js";
+import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
   currentUser,
   resolverTypes,
@@ -14,7 +14,7 @@ import {
 } from "./resolver.js";
 
 type MutationContext = {
-  db: ReturnType<typeof createDrizzle>;
+  db: Omit<NodePgDatabase, "transaction">;
   user: ReturnType<typeof currentUser>;
   enqueue<A extends unknown[]>(
     workflow: Workflow<A, unknown>,
@@ -76,7 +76,7 @@ export function defineMutation<const I extends Input, const R extends Output>({
                   try {
                     return await client.withTransaction(async (tx) =>
                       resolve(raw as Args<I>, {
-                        db: createDrizzle(tx),
+                        db: drizzle(tx.rawClient),
                         user,
                         async enqueue(workflow, ...args) {
                           if (!ctx.dbos) throw Error("DBOS client unavailable");
