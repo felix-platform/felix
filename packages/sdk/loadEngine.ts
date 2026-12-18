@@ -5,7 +5,7 @@ import type { Tables } from "./tableRegistry.js";
 type EngineOptions = Parameters<typeof createEngine>[0];
 export type EngineConfig = Omit<
   EngineOptions,
-  "permissions" | "connectionString"
+  "permissions" | "connectionString" | "exportSchemaSDLPath"
 > & {
   resolvers?: string[];
   permissions?: string[] | EngineOptions["permissions"];

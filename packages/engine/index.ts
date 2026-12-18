@@ -6,7 +6,6 @@ import {
   type ViewerPermissions,
 } from "./viewerPermissionsPlugin.js";
 export { startServer } from "./httpServer.js";
-export { exportSchema } from "./schemaExporter.js";
 
 type EngineOptions = {
   schema: string;
@@ -14,6 +13,7 @@ type EngineOptions = {
   permissions?: ViewerPermissions;
   plugins?: GraphileConfig.Plugin[];
   connectionString?: string;
+  exportSchemaSDLPath?: string;
 };
 export function createEngine(
   {
@@ -22,6 +22,7 @@ export function createEngine(
     permissions,
     plugins = [],
     connectionString = process.env.DATABASE_URL,
+    exportSchemaSDLPath,
   }: EngineOptions,
   services: Partial<Grafast.Context> = {},
 ) {
@@ -30,6 +31,7 @@ export function createEngine(
   const viewer = permissions && createViewerPlugin(permissions);
   return postgraphile({
     extends: [PostGraphileAmberPreset],
+    schema: { exportSchemaSDLPath },
     plugins: viewer ? [...plugins, viewer] : plugins,
     grafserv: { graphiql: false, graphiqlOnGraphQLGET: false },
     pgServices: [makePgService({ connectionString, schemas: [schema] })],

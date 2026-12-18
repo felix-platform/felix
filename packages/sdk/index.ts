@@ -5,13 +5,13 @@ export { defineSchedule } from "./schedule.js";
 export { defineMutation } from "./mutation.js";
 export { definePermissions } from "./permissions.js";
 import { loadEngine, type EngineConfig } from "./loadEngine.js";
-import { createDbos, migrateDbos } from "./dbos.js";
+import { DBOSClient } from "@dbos-inc/dbos-sdk";
+import { migrateDbos } from "./dbos.js";
 import type { WorkerConfig } from "./worker.js";
 import { dirname, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { once } from "node:events";
 import { databaseAuth, type AuthConfig } from "./databaseAuth.js";
-import { createEngine, exportSchema, startServer } from "../engine/index.js";
+import { createEngine, startServer } from "../engine/index.js";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { loadTables, resolveAuthTables } from "./tableRegistry.js";
 
@@ -71,10 +71,12 @@ export function defineConfig(config: Config) {
         connectionString,
       };
       if (command === "export-schema") {
-        const engine = createEngine(engineOptions);
+        const engine = createEngine({
+          ...engineOptions,
+          exportSchemaSDLPath: resolve(cwd, webDir, "schema.graphql"),
+        });
         try {
-          const output = pathToFileURL(resolve(cwd, webDir, "schema.graphql"));
-          await exportSchema(engine, output);
+          await engine.getSchema();
         } finally {
           await engine.release();
         }
@@ -87,9 +89,11 @@ export function defineConfig(config: Config) {
       }
       try {
         const auth = databaseAuth(config.auth, authTables, db);
-        const dbos = await createDbos(connectionString);
-        resources.push(dbos.close);
-        const engine = createEngine(engineOptions, { dbos: dbos.client });
+        const dbos = await DBOSClient.create({
+          systemDatabaseUrl: connectionString,
+        });
+        resources.push(() => dbos.destroy());
+        const engine = createEngine(engineOptions, { dbos });
         resources.push(async () => engine.release());
         const server = await startServer({
           auth,

@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.18.0/felix-sdk-0.18.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.19.0/felix-sdk-0.19.0.tgz
 npx felix --help
 ```
 
@@ -39,7 +39,7 @@ export default defineConfig({
 | `felix migrate` | SQL を適用。worker 設定があれば DBOS を初期化し、engine.role にキュー登録用の権限を付与 |
 | `felix start` | OIDC 認証と GraphQL API を起動 |
 | `felix worker` | Workflow と Schedule を読み込み、DBOS Worker を起動 |
-| `felix export-schema` | webDir に schema.graphql を出力（既定は設定ファイルから見た ../web） |
+| `felix export-schema` | PostGraphile の `exportSchemaSDLPath` で `webDir/schema.graphql` に出力（既定は設定ファイルから見た `../web`） |
 | `felix codegen` | スキーマ出力後に webDir の codegen.ts で GraphQL Code Generator を実行 |
 
 移行にはアプリ側に `drizzle-kit`、型生成には Web 側に `@graphql-codegen/cli` が必要です。認証には [Felix IdP](https://github.com/felix-platform/felix-idp) などの OIDC プロバイダーを使います。[設定例と必要な環境変数](https://github.com/felix-platform/felix-sample-app#felix-idp-の接続設定) を参照してください。
@@ -266,9 +266,9 @@ export default defineSchedule({
 ```text
 packages/
 ├── sdk/
-│   ├── index.ts                    # defineConfig の設定に従い、認証・API・Worker を組み立てる
+│   ├── index.ts                    # 認証・API・Worker を組み立て、API の DBOSClient を作成・破棄する
 │   ├── cli.ts                      # felix コマンドで設定を読み、起動・移行・型生成を実行する
-│   ├── dbos.ts                     # DBOSClient の作成・破棄、DB 初期化、キュー登録権限の付与、ctx.dbos の型定義を担う
+│   ├── dbos.ts                     # DBOS の管理テーブルを初期化し、キュー登録権限と ctx.dbos の型を定義する
 │   ├── databaseAuth.ts             # API で発行元と有効ユーザーを照合し、ロールを取得する
 │   ├── loadEngine.ts               # Resolver と権限定義を読み込み、エンジンの設定を組み立てる
 │   ├── workerDb.ts                 # Worker の DB 接続を管理し、読み取り専用トランザクションで RLS を適用する
@@ -283,9 +283,8 @@ packages/
 │   ├── schedule.ts                 # 定期実行の時刻と対象 Workflow を登録する
 │   └── worker.ts                   # Workflow と Schedule を読み込み、DBOS Worker を起動・停止する
 ├── engine/
-│   ├── index.ts                    # PostGraphile を初期化し、RLS 用にユーザー ID とロールを PostgreSQL に渡す
+│   ├── index.ts                    # PostGraphile のスキーマ出力を設定し、RLS 用にユーザー ID とロールを渡す
 │   ├── httpServer.ts               # Hono に認証と GraphQL のルートを登録し、リクエストの送信元を検証する
-│   ├── schemaExporter.ts           # GraphQL スキーマをファイルに書き出す
 │   └── viewerPermissionsPlugin.ts  # 操作可否を返す viewerCanXXX フィールドを GraphQL に追加する
 └── auth/
     ├── index.ts                    # ログイン・コールバック・ユーザー取得・ログアウトとセッション確認を処理する

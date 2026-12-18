@@ -112,5 +112,5 @@ export function createAuth<User extends { id: string }>({
       await next();
     },
   );
-  return { routes: auth, currentUser, origin, middleware };
+  return { routes: auth, origin, middleware };
 }

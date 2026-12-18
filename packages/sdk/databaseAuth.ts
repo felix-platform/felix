@@ -15,27 +15,12 @@ function activeUser({ users }: AuthTables, issuer: string) {
   return and(eq(users.active, true), eq(users.issuer, issuer));
 }
 
-async function findUser(
-  db: NodePgDatabase,
-  tables: AuthTables,
-  issuer: string,
-  id: string,
-) {
-  const { users, roles } = tables;
-  const [user] = await db
-    .select({ id: users.id, name: users.name, role: roles.code })
-    .from(users)
-    .innerJoin(roles, eq(users.roleId, roles.id))
-    .where(and(eq(users.id, id), activeUser(tables, issuer)));
-  return user;
-}
-
 export function databaseAuth(
   { appId, registrationMessage }: AuthConfig,
   tables: AuthTables,
   db: NodePgDatabase,
 ) {
-  const { users } = tables;
+  const { users, roles } = tables;
   return createAuth({
     appId,
     registrationMessage:
@@ -47,6 +32,13 @@ export function databaseAuth(
         .where(and(activeUser(tables, issuer), eq(users.subject, subject)));
       return user?.id;
     },
-    findUser: (issuer, id) => findUser(db, tables, issuer, id),
+    async findUser(issuer, id) {
+      const [user] = await db
+        .select({ id: users.id, name: users.name, role: roles.code })
+        .from(users)
+        .innerJoin(roles, eq(users.roleId, roles.id))
+        .where(and(eq(users.id, id), activeUser(tables, issuer)));
+      return user;
+    },
   });
 }

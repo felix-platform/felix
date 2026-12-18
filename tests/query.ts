@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
+import { readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { avg, count, eq, gte, max, min, sql, sum } from "drizzle-orm";
 import { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { integer, pgSchema, text } from "drizzle-orm/pg-core";
+import { printSchema } from "graphql";
 import { Hono } from "hono";
 import { Client } from "pg";
 import { defineMutation, defineQuery, nullable } from "@felix/sdk";
@@ -13,6 +17,7 @@ const connectionString = process.env.FELIX_TEST_DATABASE_URL;
 if (!connectionString)
   throw Error("Set FELIX_TEST_DATABASE_URL to a disposable test database");
 const schema = "test_" + randomBytes(8).toString("hex");
+const exportSchemaSDLPath = join(tmpdir(), schema + ".graphql");
 const role = schema + "_user";
 const invoices = pgSchema(schema).table("invoices", {
   id: integer().primaryKey(),
@@ -264,6 +269,7 @@ try {
     schema,
     role,
     connectionString,
+    exportSchemaSDLPath,
     plugins: [
       stats,
       grouped,
@@ -279,6 +285,11 @@ try {
     ],
   });
   try {
+    const graphQLSchema = await engine.getSchema();
+    assert.equal(
+      (await readFile(exportSchemaSDLPath, "utf8")).trimEnd(),
+      printSchema(graphQLSchema),
+    );
     const origin = "http://localhost:5173";
     const server = await startServer({
       port: 0,
@@ -485,6 +496,7 @@ try {
     }
   } finally {
     await engine.release();
+    await rm(exportSchemaSDLPath, { force: true });
   }
 } finally {
   try {
