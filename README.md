@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.4.0/felix-sdk-0.4.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.5.0/felix-sdk-0.5.0.tgz
 npx felix --help
 ```
 
@@ -73,21 +73,21 @@ export default defineMutation({
 
 - `ctx.db` は PostGraphile のトランザクション上で動く Drizzle です。
 - `ctx.user.id` と `ctx.user.role` は RLS に渡したログインユーザーの情報です。
-- `await ctx.enqueue<Workflow型>(登録オプション, ...引数)` は同じ接続で DBOS にジョブを登録します。[請求書承認の実装](https://github.com/felix-platform/felix-sample-app/blob/main/apps/api/src/resolvers/approveInvoice.ts) を参照してください。
+- `await ctx.enqueue(workflow, ...引数)` は同じ接続で DBOS にジョブを登録します。[請求書承認の実装](https://github.com/felix-platform/felix-sample-app/blob/main/apps/api/src/resolvers/approveInvoice.ts) を参照してください。
 
 正常に戻るとコミットします。`false` を返してもロールバックにはなりません。更新を取り消す場合は例外を送出してください。`onForbidden` は権限エラー（SQLSTATE 42501）によるロールバック後に呼ばれます。省略するとエラーをそのまま伝えます。
 
 ## Workflow と Schedule
 
-`worker.workflows` に含まれるファイルで処理を定義します。API と共有する名前・引数の型は別ファイルに置き、Worker の実装は API から import しません。
+`worker.workflows` に含まれるファイルで処理を定義します。Resolver から同じ定義を import し、`ctx.enqueue(workflow, ...args)` に渡します。引数は `run` から推論され、`workflow.workflowName` と `workflow.queueName` は登録時に SDK が読み取ります。重複を防ぐ場合は `workflowId` に引数から実行 ID を返す関数を指定します。DBOS への登録は Worker 起動時に行うため、外部接続などの初期化はモジュール直下で行わず、実行時に行います。
 
 ```ts
 import { defineWorkflow } from "@felix/sdk";
 import { summarize } from "./steps/summarize.ts";
 
 export const dailyReport = defineWorkflow({
-  workflowName: "dailyReport",
-  queueName: "reports",
+  name: "dailyReport",
+  queue: "reports",
   async run(ctx, scheduledAt: Date) {
     await ctx.step("summarize", () => summarize(scheduledAt), { maxAttempts: 3 });
   },

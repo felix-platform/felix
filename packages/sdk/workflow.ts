@@ -15,14 +15,42 @@ const context = {
   },
 };
 
-export function defineWorkflow<Args extends unknown[], Result>(options: {
-  workflowName: string;
-  queueName?: string;
-  run: (ctx: typeof context, ...args: Args) => Promise<Result>;
-}) {
-  const workflow = DBOS.registerWorkflow(
-    (...args: Args) => options.run(context, ...args),
-    { name: options.workflowName },
+export const register = Symbol("registerWorkflow");
+
+export type Workflow<A extends unknown[], R> = ((...args: A) => Promise<R>) & {
+  readonly workflowName: string;
+  readonly queueName: string;
+  readonly workflowId?: (...args: A) => string;
+  [register](): (...args: A) => Promise<R>;
+};
+
+export function defineWorkflow<A extends unknown[], R>(
+  options: (
+    | { name: string; queue: string }
+    | { workflowName: string; queueName: string }
+  ) & {
+    workflowId?: NoInfer<(...args: A) => string>;
+    run: (ctx: typeof context, ...args: A) => Promise<R>;
+  },
+): Workflow<A, R> {
+  const workflowName = "name" in options ? options.name : options.workflowName;
+  const queueName = "name" in options ? options.queue : options.queueName;
+  let registered: ((...args: A) => Promise<R>) | undefined;
+  return Object.assign(
+    (...args: A) => {
+      if (!registered) throw Error(workflowName + " must run in a worker");
+      return registered(...args);
+    },
+    {
+      workflowName,
+      queueName,
+      workflowId: options.workflowId,
+      [register]() {
+        return (registered ??= DBOS.registerWorkflow(
+          (...args: A) => options.run(context, ...args),
+          { name: workflowName },
+        ));
+      },
+    },
   );
-  return Object.assign(workflow, { queueName: options.queueName });
 }

@@ -1,10 +1,11 @@
+import { register, type Workflow } from "./workflow.js";
 import { DBOS } from "@dbos-inc/dbos-sdk";
 
 export function defineSchedule(options: {
   name: string;
   cron: string;
   timezone: string;
-  workflow: ((scheduledAt: Date) => Promise<void>) & { queueName?: string };
+  workflow: Workflow<[Date], void>;
   replaces?: string[];
 }) {
   return async function registerSchedule() {
@@ -13,7 +14,7 @@ export function defineSchedule(options: {
     await DBOS.applySchedules([
       {
         scheduleName: options.name,
-        workflowFn: options.workflow,
+        workflowFn: options.workflow[register](),
         schedule: options.cron,
         cronTimezone: options.timezone,
         context: null,

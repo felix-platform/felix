@@ -16,6 +16,8 @@ jobs:
       - name: Install the distribution in a separate app
         run: |
           archive=$(npm pack --silent)
+          node_modules/.bin/tsc --strict --skipLibCheck --noEmit --module nodenext --target es2022 tests/workflow.ts
+          node tests/workflow.ts
           app=$(mktemp -d)
           npm install --prefix "$app" "$PWD/$archive"
           cd "$app"

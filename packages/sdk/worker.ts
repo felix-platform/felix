@@ -1,3 +1,4 @@
+import { register } from "./workflow.js";
 import { DBOS } from "@dbos-inc/dbos-sdk";
 import { findModuleFiles } from "./moduleDiscovery.js";
 export type WorkerConfig = {
@@ -29,10 +30,13 @@ export async function startWorker(
       const { queueName, onWorkerShutdown } = module;
       for (const exported of Object.values(module)) {
         if (
-          typeof exported === "function" &&
-          "queueName" in exported &&
-          typeof exported.queueName === "string"
+          typeof exported !== "function" ||
+          !(register in exported) ||
+          typeof exported[register] !== "function"
         )
+          continue;
+        exported[register]();
+        if ("queueName" in exported && typeof exported.queueName === "string")
           queues.add(exported.queueName);
       }
       if (queueName) queues.add(queueName);

@@ -1,4 +1,4 @@
-import type { DBOSClient } from "@dbos-inc/dbos-sdk";
+import type { Workflow } from "./workflow.js";
 import { context } from "postgraphile/grafast";
 import { extendSchema } from "postgraphile/utils";
 import { sideEffectWithPgClient } from "postgraphile/@dataplan/pg";
@@ -28,13 +28,9 @@ type Args<I extends Input> = {
 type MutationContext = {
   db: ReturnType<typeof createDrizzle>;
   user: { id: string; role: string };
-  enqueue<
-    T extends (...args: never[]) => Promise<unknown> = (
-      ...args: unknown[]
-    ) => Promise<unknown>,
-  >(
-    options: Parameters<DBOSClient["enqueueInTransaction"]>[1],
-    ...args: Parameters<T>
+  enqueue<A extends unknown[]>(
+    workflow: Workflow<A, unknown>,
+    ...args: NoInfer<A>
   ): Promise<void>;
 };
 
@@ -91,11 +87,15 @@ export function defineMutation<const I extends Input, R extends Field>({
                       resolve(raw as Args<I>, {
                         db: createDrizzle(tx),
                         user: { id, role },
-                        async enqueue(options, ...args) {
+                        async enqueue(workflow, ...args) {
                           if (!ctx.dbos) throw Error("DBOS client unavailable");
                           await ctx.dbos.enqueueInTransaction(
                             tx.rawClient,
-                            options,
+                            {
+                              workflowName: workflow.workflowName,
+                              queueName: workflow.queueName,
+                              workflowID: workflow.workflowId?.(...args),
+                            },
                             ...args,
                           );
                         },
