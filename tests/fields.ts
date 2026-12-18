@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { isNotNull, sql } from "drizzle-orm";
 import {
   boolean,
   char,
@@ -16,7 +17,7 @@ import {
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
-import { fieldsOf, nullable } from "@felix/sdk";
+import { agg, defineSelection, fieldsOf, nullable } from "@felix/sdk";
 
 const crm = pgSchema("crm");
 const invoices = crm.table("invoices", {
@@ -77,3 +78,28 @@ const mixed = fieldsOf(crm.table("mixed", { id: uuid(), meta: jsonb() }));
 assert.equal(mixed.id, "UUID");
 // @ts-expect-error Unsupported columns require an explicit resolver field.
 assert.throws(() => mixed.meta, /PgJsonb.*crm\.mixed\.meta/);
+
+const stats = defineSelection({
+  customer: invoices.customerId,
+  reviewer: invoices.approvedBy,
+  count: agg.count(invoices.id),
+  approved: agg.count(invoices.approvedAt),
+  total: agg.sumText(invoices.amount),
+  paid: agg.sumText(invoices.amount, {
+    filter: isNotNull(invoices.approvedAt),
+  }),
+});
+const expectedTypes = {
+  customer: "UUID!",
+  reviewer: "String",
+  count: "Int!",
+  approved: "Int!",
+  total: "String!",
+  paid: "String!",
+} as const;
+assert.deepEqual(stats.types satisfies typeof expectedTypes, expectedTypes);
+assert.equal(stats.fields.customer, invoices.customerId);
+// @ts-expect-error A sum requires a numeric column.
+agg.sumText(invoices.title);
+// @ts-expect-error A plain SQL expression has no GraphQL field type.
+assert.throws(() => defineSelection({ missing: sql`1` }), /missing/);

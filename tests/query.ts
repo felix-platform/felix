@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { count, eq, gte, sum } from "drizzle-orm";
+import { eq, gte } from "drizzle-orm";
 import { integer, pgSchema, text } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import { Client } from "pg";
-import { defineMutation, defineQuery, fieldsOf, nullable } from "@felix/sdk";
+import {
+  agg,
+  defineMutation,
+  defineQuery,
+  defineSelection,
+  fieldsOf,
+  nullable,
+} from "@felix/sdk";
 import { createEngine, startServer } from "../dist/engine/index.js";
 
 const connectionString = process.env.FELIX_TEST_DATABASE_URL;
@@ -19,11 +26,16 @@ const invoices = pgSchema(schema).table("invoices", {
   amount: integer().notNull(),
 });
 const f = fieldsOf(invoices);
+const totals = defineSelection({
+  count: agg.count(),
+  total: agg.sumText(invoices.amount),
+  filtered: agg.sumText(invoices.amount, { filter: eq(invoices.amount, 20) }),
+});
 
 defineQuery({
   name: "invalidResult",
   table: "invoices",
-  returns: { count: "Int!" },
+  returns: { count: totals.types.count },
   // @ts-expect-error GraphQL Int requires a number.
   async resolve() {
     return { count: "1" };
@@ -35,8 +47,7 @@ const stats = defineQuery({
   table: "invoices",
   input: { min: "Int!", label: "String" },
   returns: {
-    count: "Int!",
-    total: "String!",
+    ...totals.types,
     label: "String",
     user: "String!",
     role: "String!",
@@ -44,12 +55,13 @@ const stats = defineQuery({
   async resolve({ min, label }, ctx) {
     assert.equal("enqueue" in ctx, false);
     const [row] = await ctx.db
-      .select({ count: count(), total: sum(invoices.amount) })
+      .select(totals.fields)
       .from(invoices)
       .where(gte(invoices.amount, min));
+    assert.equal(typeof row.count, "number");
+    assert.equal(typeof row.total, "string");
     return {
-      count: row.count,
-      total: row.total ?? "0",
+      ...row,
       label: label ?? null,
       user: ctx.user.id,
       role: ctx.user.role,
@@ -166,7 +178,8 @@ try {
     CREATE ROLE ${role} NOLOGIN NOBYPASSRLS;
     CREATE SCHEMA ${schema};
     CREATE TABLE ${schema}.invoices (id integer PRIMARY KEY, owner text NOT NULL, amount integer NOT NULL);
-    INSERT INTO ${schema}.invoices VALUES (1,'a',10),(2,'a',20),(3,'b',100);
+    INSERT INTO ${schema}.invoices VALUES (1,'a',10),(2,'a',20),(3,'b',100),
+      (4,'c',2147483647),(5,'c',2147483647);
     GRANT USAGE ON SCHEMA ${schema} TO ${role};
     GRANT SELECT,UPDATE ON ${schema}.invoices TO ${role};
     ALTER TABLE ${schema}.invoices ENABLE ROW LEVEL SECURITY;
@@ -211,8 +224,8 @@ try {
         });
       }
       const query = `query Stats($input: InvoiceStatsInput!) {
-        invoiceStats(input:$input) { count total label user role }
-        upper: invoiceStats(input:{min:15,label:"high"}) { total label }
+        invoiceStats(input:$input) { count total filtered label user role }
+        upper: invoiceStats(input:{min:15,label:"high"}) { total filtered label }
         invoiceEntries { amount }
         isReadOnly
       }`;
@@ -225,11 +238,12 @@ try {
           invoiceStats: {
             count: 2,
             total: "30",
+            filtered: "20",
             label: null,
             user: "a",
             role: "MEMBER",
           },
-          upper: { total: "20", label: "high" },
+          upper: { total: "20", filtered: "20", label: "high" },
           invoiceEntries: [{ amount: 10 }, { amount: 20 }],
           isReadOnly: true,
         },
@@ -239,16 +253,24 @@ try {
           invoiceStats: {
             count: 0,
             total: "0",
+            filtered: "0",
             label: null,
             user: "b",
             role: "MEMBER",
           },
-          upper: { total: "100", label: "high" },
+          upper: { total: "100", filtered: "0", label: "high" },
           invoiceEntries: [{ amount: 100 }],
           isReadOnly: true,
         },
       });
       assert.equal((await request("", query)).status, 401);
+      const large = await request(
+        "c",
+        "{ invoiceStats(input:{min:0}) { count total } }",
+      );
+      assert.deepEqual(await large.json(), {
+        data: { invoiceStats: { count: 2, total: "4294967294" } },
+      });
       const optional = await request(
         "a",
         `query Entries($filter: InvoiceEntriesInput) {
