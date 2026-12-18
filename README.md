@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.25.0/felix-sdk-0.25.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.26.0/felix-sdk-0.26.0.tgz
 npx felix --help
 ```
 
@@ -70,6 +70,16 @@ export default defineConfig({
 | `felix codegen` | スキーマ出力後に webDir の codegen.ts で GraphQL Code Generator を実行 |
 
 移行にはアプリ側に `drizzle-kit`、型生成には Web 側に `@graphql-codegen/cli` が必要です。認証には [Felix IdP](https://github.com/felix-platform/felix-idp) などの OIDC プロバイダーを使います。[設定例と必要な環境変数](https://github.com/felix-platform/felix-sample-app#felix-idp-の接続設定) を参照してください。
+
+## 初回ログインでユーザーを登録する
+
+既定では、あらかじめ登録した有効なユーザーだけがログインできます。アプリごとに `auth.hooks.beforeLogin` を指定すると、OIDC の ID トークンを検証後、ユーザーを照合する前に処理を追加できます。フックはログインのたびに実行されます。セッションの確認や GraphQL のリクエストでは実行されません。
+
+1. `claims` は検証済みの ID トークンの内容です。本人の識別には `iss` と `sub` の組を使います。
+2. `db` はサーバーの DB 接続ロールで実行する Drizzle トランザクションです。この時点ではログインユーザーの RLS は適用されません。`tables` から `userProfile` に対応する `users`、`roles`、列名の設定 `profile` を参照できます。
+3. フックが例外を投げると書き込みをロールバックし、詳細を伏せて HTTP 403 を返します。正常終了後は `iss` と `sub` に一致する有効なユーザーが1件のときだけセッションを発行します。
+
+[顧客管理の設定例](https://github.com/felix-platform/felix-sample-app/blob/main/apps/api/felix.config.ts) では、IdP が対象クライアントへのログインを許可した人を初回だけ `MEMBER` として登録します。複合一意制約と `onConflictDoNothing` で、重複登録や既存ユーザーのロール変更、無効アカウントの再有効化を防ぎます。利用者を限定する場合は IdP で対象組織を制限するか、フックで招待を確認してから登録してください。
 
 ## テーブルと同じファイルで権限を定義する
 
@@ -361,7 +371,7 @@ packages/
 │   ├── index.ts                    # 認証・API・Worker を組み立て、API の DBOSClient を作成・破棄する
 │   ├── cli.ts                      # felix コマンドで設定を読み、起動・移行・型生成を実行する
 │   ├── dbos.ts                     # DBOS の管理テーブルを初期化し、キュー登録権限と ctx.dbos の型を定義する
-│   ├── databaseAuth.ts             # API で発行元と有効ユーザーを照合し、ロールを取得する
+│   ├── databaseAuth.ts             # beforeLogin に DB を渡し、有効ユーザーとロールを照合する
 │   ├── loadEngine.ts               # Resolver の読み込みとテーブルの権限検出を行い、エンジンの設定を組み立てる
 │   ├── workerDb.ts                 # Worker の DB 接続を管理し、読み取り専用トランザクションで RLS を適用する
 │   ├── moduleDiscovery.ts          # 設定のパスパターンに一致するファイルを重複なく列挙する

@@ -40,6 +40,11 @@ export function defineConfig(config: Config) {
       "Unsupported auth.provider: expected " +
         Object.keys(providers).join(", "),
     );
+  if (
+    auth.hooks?.beforeLogin !== undefined &&
+    typeof auth.hooks.beforeLogin !== "function"
+  )
+    throw Error("auth.hooks.beforeLogin must be a function");
   const profile = auth.userProfile;
   if (
     !profile?.identity?.iss ||

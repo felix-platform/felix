@@ -12,6 +12,7 @@ type AuthOptions<User extends { id: string }> = {
   appId: string;
   env?: NodeJS.ProcessEnv;
   registrationMessage: string;
+  beforeLogin?(claims: oidc.IDToken): Promise<void>;
   findIdentity(issuer: string, subject: string): Promise<string | undefined>;
   findUser(issuer: string, id: string): Promise<User | undefined>;
 };
@@ -20,6 +21,7 @@ export function createAuth<User extends { id: string }>({
   provider: method,
   env = process.env,
   registrationMessage,
+  beforeLogin,
   findIdentity,
   findUser,
 }: AuthOptions<User>) {
@@ -90,8 +92,19 @@ export function createAuth<User extends { id: string }>({
       })
       .catch(() => null);
     const claims = result?.claims();
-    if (!claims?.sub) return c.text("Felix IdPで認証できませんでした", 401);
+    if (claims?.iss !== issuer || typeof claims.sub !== "string" || !claims.sub)
+      return c.text("Felix IdPで認証できませんでした", 401);
     deleteCookie(c, sessionCookie, cookie);
+    if (beforeLogin) {
+      try {
+        await beforeLogin(Object.freeze(claims));
+      } catch {
+        return c.text(
+          "ログインが許可されていません。管理者に連絡してください。",
+          403,
+        );
+      }
+    }
     const id = await findIdentity(claims.iss, claims.sub);
     if (!id) return c.text(registrationMessage, 403);
     setCookie(c, sessionCookie, await createSession(id), {

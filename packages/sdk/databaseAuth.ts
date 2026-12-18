@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { IDToken } from "openid-client";
 import { createAuth, type providers } from "../auth/index.js";
 import type { resolveAuthTables, UserProfile } from "./tableRegistry.js";
 
@@ -8,6 +9,13 @@ export type AuthConfig = {
   provider: keyof typeof providers;
   userProfile: UserProfile;
   registrationMessage?: string;
+  hooks?: {
+    beforeLogin?: (context: {
+      claims: IDToken;
+      db: Omit<NodePgDatabase, "transaction">;
+      tables: AuthTables;
+    }) => Promise<void>;
+  };
 };
 
 function activeUser({ users }: AuthTables, issuer: string) {
@@ -16,16 +24,21 @@ function activeUser({ users }: AuthTables, issuer: string) {
 
 export function databaseAuth(
   appId: string,
-  { provider, registrationMessage }: AuthConfig,
+  { provider, registrationMessage, hooks }: AuthConfig,
   tables: AuthTables,
   db: NodePgDatabase,
 ) {
   const { users, roles } = tables;
+  const beforeLogin = hooks?.beforeLogin;
   return createAuth({
     appId,
     provider,
     registrationMessage:
       registrationMessage ?? "利用登録が必要です。管理者に連絡してください。",
+    beforeLogin:
+      beforeLogin &&
+      ((claims) =>
+        db.transaction((tx) => beforeLogin({ claims, db: tx, tables }))),
     async findIdentity(issuer, subject) {
       const matches = await db
         .select({ id: users.id })

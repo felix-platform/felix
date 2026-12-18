@@ -11,6 +11,7 @@ import { databaseAuth } from "../dist/sdk/databaseAuth.js";
 import { createProvider } from "../dist/auth/oidc.js";
 import { createTokens } from "../dist/auth/tokens.js";
 import { createWorkerDb } from "../dist/sdk/workerDb.js";
+import { verifyLogin } from "./login.ts";
 
 const url = process.env.FELIX_TEST_DATABASE_URL;
 if (!url)
@@ -45,6 +46,15 @@ assert.throws(
     // @ts-expect-error Unsupported providers must also fail in plain JavaScript.
     defineConfig({ ...config, auth: { ...config.auth, provider: "other" } }),
   /auth.provider/,
+);
+assert.throws(
+  () =>
+    defineConfig({
+      ...config,
+      // @ts-expect-error Invalid hooks must not silently bypass login checks.
+      auth: { ...config.auth, hooks: { beforeLogin: false } },
+    }),
+  /auth.hooks.beforeLogin/,
 );
 assert.throws(
   () =>
@@ -100,7 +110,7 @@ try {
     CREATE SCHEMA felix_config_test;
     CREATE ROLE felix_config_reader NOLOGIN NOBYPASSRLS;
     CREATE TABLE felix_config_test.teams (key int PRIMARY KEY, access_code text NOT NULL);
-    CREATE TABLE felix_config_test.members (id text PRIMARY KEY, name text NOT NULL, oidc_issuer text NOT NULL, subject_id text NOT NULL, enabled boolean NOT NULL, team_key int NOT NULL REFERENCES felix_config_test.teams);
+    CREATE TABLE felix_config_test.members (id text PRIMARY KEY, name text NOT NULL, oidc_issuer text NOT NULL, subject_id text NOT NULL, enabled boolean NOT NULL, team_key int NOT NULL REFERENCES felix_config_test.teams, UNIQUE (oidc_issuer, subject_id));
     CREATE TABLE felix_config_test.projects (id int PRIMARY KEY, owner text NOT NULL REFERENCES felix_config_test.members);
     CREATE TABLE felix_config_test.private_notes (id int PRIMARY KEY, project_id int REFERENCES felix_config_test.projects);
     CREATE INDEX ON felix_config_test.private_notes (project_id);
@@ -115,6 +125,7 @@ try {
       IDP_CLIENT_SECRET: randomBytes(16).toString("hex"),
       SESSION_SECRET: randomBytes(32).toString("hex"),
     });
+    await verifyLogin(config.auth, tables, drizzle(client));
     const { routes } = databaseAuth(
       config.name,
       config.auth,
