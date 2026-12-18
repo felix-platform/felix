@@ -5,7 +5,7 @@ import { count, eq, gte, sum } from "drizzle-orm";
 import { integer, pgSchema, text } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import { Client } from "pg";
-import { defineMutation, defineQuery } from "@felix/sdk";
+import { defineMutation, defineQuery, fieldsOf, nullable } from "@felix/sdk";
 import { createEngine, startServer } from "../dist/engine/index.js";
 
 const connectionString = process.env.FELIX_TEST_DATABASE_URL;
@@ -18,6 +18,7 @@ const invoices = pgSchema(schema).table("invoices", {
   owner: text().notNull(),
   amount: integer().notNull(),
 });
+const f = fieldsOf(invoices);
 
 defineQuery({
   name: "invalidResult",
@@ -59,8 +60,8 @@ const stats = defineQuery({
 const entries = defineQuery({
   name: "invoiceEntries",
   table: "invoices",
-  input: { min: "Int" },
-  returns: [{ amount: "Int!" }],
+  input: { min: nullable(f.amount) },
+  returns: [{ amount: f.amount }],
   async resolve({ min }, { db }) {
     return db
       .select({ amount: invoices.amount })
@@ -104,8 +105,8 @@ const change = defineMutation({
 const revise = defineMutation({
   name: "reviseInvoice",
   table: "invoices",
-  input: { id: "Int!", amount: "Int!", owner: "String" },
-  returns: { changed: "Boolean!", amount: "Int" },
+  input: { id: f.id, amount: f.amount, owner: nullable(f.owner) },
+  returns: { changed: "Boolean!", amount: nullable(f.amount) },
   onForbidden: () => ({ changed: false, amount: null }),
   async resolve({ id, amount, owner }, { db }) {
     const [row] = await db
@@ -148,8 +149,8 @@ const labels = defineMutation({
 defineMutation({
   name: "invalidBatch",
   table: "invoices",
-  input: { id: "Int!" },
-  returns: [{ id: "Int!" }],
+  input: { id: f.id },
+  returns: [{ id: f.id }],
   // @ts-expect-error Each list item must have a numeric id.
   async resolve() {
     return [{ id: "wrong" }];

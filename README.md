@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.10.0/felix-sdk-0.10.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.11.0/felix-sdk-0.11.0.tgz
 npx felix --help
 ```
 
@@ -43,6 +43,24 @@ export default defineConfig({
 | `felix codegen` | スキーマ出力後に webDir の codegen.ts で GraphQL Code Generator を実行 |
 
 移行にはアプリ側に `drizzle-kit`、型生成には Web 側に `@graphql-codegen/cli` が必要です。認証には [Felix IdP](https://github.com/felix-platform/felix-idp) などの OIDC プロバイダーを使います。[設定例と必要な環境変数](https://github.com/felix-platform/felix-sample-app#felix-idp-の接続設定) を参照してください。
+
+## Drizzle の列から GraphQL の型を取得する
+
+`fieldsOf(table)` は Drizzle のプロパティ名ごとに GraphQL の型を返します。`defineQuery` と `defineMutation` の `input`・`returns` に、公開したい項目を選んで指定します。DB への問い合わせやファイル生成は不要です。
+
+| Drizzle の列 | GraphQL の型 |
+|---|---|
+| `uuid` | `UUID` |
+| `text`、`varchar`、`char` | `String` |
+| `integer`、`smallint`、`serial`、`smallserial` | `Int` |
+| `real`、`doublePrecision` | `Float` |
+| `boolean` | `Boolean` |
+| `date` | `Date` |
+| `timestamp` | `String` |
+
+- `NOT NULL` の列には、既定値があっても `!` が付きます。`nullable(f.id)` は元の `f.id` を変えずに `"UUID!"` から `"UUID"` を返します。すでに任意の型ならそのまま返します。
+- 型を取得しても値は変換されません。`timestamp` を `Date` オブジェクトで取得した場合は、[請求書承認の例](https://github.com/felix-platform/felix-sample-app/blob/main/apps/api/src/resolvers/approveInvoice.ts) のように `toISOString()` で返します。
+- `jsonb` など未対応の列があっても、ほかの列は利用できます。未対応の列を参照すると TypeScript で検出でき、実行時にもエラーになります。計算結果や成否など、列に対応しない項目は型を直接指定します。
 
 ## 業務用の Query を追加する
 
@@ -105,15 +123,17 @@ query CustomerInvoiceStats($customerId: UUID!) {
 `engine.resolvers` に含まれるファイルで `defineMutation` を default export します。以下は顧客の連絡先を更新する例です。
 
 ```ts
-import { defineMutation } from "@felix/sdk";
+import { defineMutation, fieldsOf, nullable } from "@felix/sdk";
 import { eq } from "drizzle-orm";
 import { customers } from "../db/customers.ts";
+
+const f = fieldsOf(customers);
 
 export default defineMutation({
   name: "changeContact",
   table: "customers",
-  input: { id: "UUID!", contact: "String!" },
-  returns: { changed: "Boolean!", rowId: "UUID" },
+  input: { id: f.id, contact: f.contact },
+  returns: { changed: "Boolean!", rowId: nullable(f.id) },
   onForbidden: () => ({ changed: false, rowId: null }),
   async resolve(input, ctx) {
     const [row] = await ctx.db
@@ -244,6 +264,7 @@ packages/
 │   ├── workerDb.ts                 # Worker の DB 接続を管理し、読み取り専用トランザクションで RLS を適用する
 │   ├── moduleDiscovery.ts          # 設定のパスパターンに一致するファイルを重複なく列挙する
 │   ├── resolver.ts                 # Query と Mutation の GraphQL 入出力型と実行ユーザーの取得を共通化する
+│   ├── fields.ts                   # fieldsOf で Drizzle の列を GraphQL 型に変換し、nullable で必須指定を外す
 │   ├── query.ts                    # 読み取り専用の Query と返却型を登録する
 │   ├── mutation.ts                 # Mutation を登録し、同じトランザクションの db・user・enqueue を渡す
 │   ├── permissions.ts              # 共通の権限定義から RLS ポリシーと操作可否の判定条件を作る
@@ -272,6 +293,6 @@ npm run build
 npm pack
 ```
 
-`tests/query.ts` は PostgreSQL 17 を使って RLS、Query の書き込み拒否、Mutation の更新と戻り値、権限エラー時のロールバックを検証します。スキーマとロールを作成できる専用のテスト DB を `FELIX_TEST_DATABASE_URL` に指定し、ビルド後に `node tests/query.ts` を実行してください。
+ビルド後に `node tests/fields.ts` で列の型と必須指定を検証できます。`tests/query.ts` は PostgreSQL 17 を使って RLS、Query の書き込み拒否、Mutation の更新と戻り値、権限エラー時のロールバックを検証します。スキーマとロールを作成できる専用のテスト DB を `FELIX_TEST_DATABASE_URL` に指定し、`node tests/query.ts` を実行してください。
 
 リリース時は package.json とロックファイルのバージョンを更新し、対応する Git タグの GitHub Release に npm pack の成果物を添付します。
