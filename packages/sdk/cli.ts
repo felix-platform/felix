@@ -4,10 +4,16 @@ import { existsSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import type { UserInput } from "./createUser.js";
 import type { defineConfig } from "./index.js";
 
+const createUsage = [
+  "felix user create --email <email> --role <code> [--name <name>] [--config path]",
+  "felix user create --subject <sub> --role <code> --name <name> [--config path]",
+].join("\n");
 const usage =
-  "felix <start|worker|generate|migrate|codegen|export-schema> [--config path] [--name migration]";
+  "felix <start|worker|generate|migrate|codegen|export-schema> [--config path] [--name migration]\n" +
+  createUsage;
 
 function findUp(dir: string, name: string) {
   for (;;) {
@@ -26,20 +32,52 @@ function tool(cwd: string, name: string, args: string[]) {
 }
 
 async function main() {
-  const { positionals, values } = parseArgs({
+  const { positionals, values, tokens } = parseArgs({
     allowPositionals: true,
+    tokens: true,
     options: {
       config: { type: "string" },
       name: { type: "string" },
+      email: { type: "string" },
+      subject: { type: "string" },
+      role: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
+  const [command, action] = positionals;
   if (values.help) {
-    console.log(usage);
+    console.log(command === "user" ? createUsage : usage);
     return;
   }
-  const [command] = positionals;
-  if (positionals.length !== 1 || (values.name && command !== "generate"))
+  const { email, subject, name, role } = values;
+  let user: UserInput | undefined;
+  if (command === "user") {
+    if (
+      action !== "create" ||
+      positionals.length !== 2 ||
+      tokens.filter((t) => t.kind === "option").length !==
+        Object.keys(values).length ||
+      !role?.trim() ||
+      (name !== undefined && !name.trim())
+    )
+      throw Error(createUsage);
+    if (email !== undefined && subject === undefined)
+      user = { email, name, role };
+    else if (
+      email === undefined &&
+      subject &&
+      subject.trim() === subject &&
+      name
+    )
+      user = { subject, name, role };
+    else throw Error(createUsage);
+  } else if (
+    positionals.length !== 1 ||
+    (name !== undefined && command !== "generate") ||
+    email !== undefined ||
+    subject !== undefined ||
+    role !== undefined
+  )
     throw Error(usage);
   const file = resolve(
     values.config ??
@@ -53,6 +91,17 @@ async function main() {
   if (env) process.loadEnvFile(env);
   async function loadConfig(): Promise<ReturnType<typeof defineConfig>> {
     return (await import(pathToFileURL(file).href)).default;
+  }
+  if (user) {
+    const config = await loadConfig();
+    const { createUser } = await import("./createUser.js");
+    const id = await createUser(
+      config.dbCredentials.url,
+      await config.authTables(cwd),
+      user,
+    );
+    console.log("User created", { id, role });
+    return;
   }
   if (command === "generate" || command === "migrate") {
     tool(cwd, "drizzle-kit", [

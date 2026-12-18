@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.26.0/felix-sdk-0.26.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.27.0/felix-sdk-0.27.0.tgz
 npx felix --help
 ```
 
@@ -64,6 +64,7 @@ export default defineConfig({
 | --- | --- |
 | `felix generate --name initial` | Drizzle Kit で移行 SQL を生成 |
 | `felix migrate` | SQL を適用。worker 設定があれば DBOS を初期化し、graphql.dbRole にキュー登録用の権限を付与 |
+| `felix user create --email admin@example.com --role ADMIN` | 既存の IdP アカウントをアプリに事前登録 |
 | `felix start` | OIDC 認証と GraphQL API を起動 |
 | `felix worker` | Workflow と Schedule を読み込み、DBOS Worker を起動 |
 | `felix export-schema` | PostGraphile の `exportSchemaSDLPath` で `webDir/schema.graphql` に出力（既定は設定ファイルから見た `../web`） |
@@ -71,7 +72,28 @@ export default defineConfig({
 
 移行にはアプリ側に `drizzle-kit`、型生成には Web 側に `@graphql-codegen/cli` が必要です。認証には [Felix IdP](https://github.com/felix-platform/felix-idp) などの OIDC プロバイダーを使います。[設定例と必要な環境変数](https://github.com/felix-platform/felix-sample-app#felix-idp-の接続設定) を参照してください。
 
-## 初回ログインでユーザーを登録する
+## CLI でユーザーを事前登録する
+
+最初の管理者も、DB に書き込める運用者がアプリのルートで登録できます。マイグレーションを適用し、対象のロールを用意してから実行します。API と Worker の起動や、アプリへのログインは不要です。
+
+```sh
+npx felix user create --email admin@example.com --role ADMIN
+npx felix user create --email staff@example.com --name "佐藤 花子" --role MEMBER
+```
+
+- `--email` は Felix IdP の有効なパスワードアカウントを検索し、メールが完全一致する 1 件の ID を使います。表示名は `--name`、IdP の名前、メールの順で決まります。事前に IdP 側で本人のアカウントを確認してください。
+- 登録時の検索には `IDP_CLIENT_ID` と `IDP_CLIENT_SECRET`、対象クライアントの環境 API 読み取り権限（`environment.read`）を使います。通常のログインにはこの権限は不要です。
+- 外部アカウントや環境 API を使えない場合は、対象アプリ用に確認した OIDC の `sub` と表示名を指定します。この経路は IdP への問い合わせを行いません。
+
+```sh
+npx felix user create --subject 'verified-subject' --name "佐藤 花子" --role ADMIN
+```
+
+どちらも `IDP_ISSUER` と `felix.config.ts` の DB 接続設定を使います。必要に応じて `--config path` を指定できます。CLI は `auth.userProfile` の対応に従って `--role` に一致するロールを 1 件取得し、ユーザーを有効な状態で追加してアプリ内の ID を表示します。IdP のアカウント作成や招待メールの送信は行いません。
+
+ユーザーテーブルには `iss` と `sub` に対応する列の複合一意制約が必要です。追加の必須列には既定値を設定してください。登録済みの場合は無効なユーザーを含めてエラーとなり、ロール・表示名・有効状態を維持します。
+
+## 任意のログイン処理を追加する
 
 既定では、あらかじめ登録した有効なユーザーだけがログインできます。アプリごとに `auth.hooks.beforeLogin` を指定すると、OIDC の ID トークンを検証後、ユーザーを照合する前に処理を追加できます。フックはログインのたびに実行されます。セッションの確認や GraphQL のリクエストでは実行されません。
 
@@ -79,7 +101,7 @@ export default defineConfig({
 2. `db` はサーバーの DB 接続ロールで実行する Drizzle トランザクションです。この時点ではログインユーザーの RLS は適用されません。`tables` から `userProfile` に対応する `users`、`roles`、列名の設定 `profile` を参照できます。
 3. フックが例外を投げると書き込みをロールバックし、詳細を伏せて HTTP 403 を返します。正常終了後は `iss` と `sub` に一致する有効なユーザーが1件のときだけセッションを発行します。
 
-[顧客管理の設定例](https://github.com/felix-platform/felix-sample-app/blob/main/apps/api/felix.config.ts) では、IdP が対象クライアントへのログインを許可した人を初回だけ `MEMBER` として登録します。複合一意制約と `onConflictDoNothing` で、重複登録や既存ユーザーのロール変更、無効アカウントの再有効化を防ぎます。利用者を限定する場合は IdP で対象組織を制限するか、フックで招待を確認してから登録してください。
+[顧客管理サンプル](https://github.com/felix-platform/felix-sample-app/blob/main/apps/api/felix.config.ts) はフックを省略し、CLI で事前登録したユーザーだけにログインを許可します。
 
 ## テーブルと同じファイルで権限を定義する
 
@@ -371,6 +393,7 @@ packages/
 │   ├── index.ts                    # 認証・API・Worker を組み立て、API の DBOSClient を作成・破棄する
 │   ├── cli.ts                      # felix コマンドで設定を読み、起動・移行・型生成を実行する
 │   ├── dbos.ts                     # DBOS の管理テーブルを初期化し、キュー登録権限と ctx.dbos の型を定義する
+│   ├── createUser.ts               # IdP のアカウントと既存ロールを照合し、ユーザーを事前登録する
 │   ├── databaseAuth.ts             # beforeLogin に DB を渡し、有効ユーザーとロールを照合する
 │   ├── loadEngine.ts               # Resolver の読み込みとテーブルの権限検出を行い、エンジンの設定を組み立てる
 │   ├── workerDb.ts                 # Worker の DB 接続を管理し、読み取り専用トランザクションで RLS を適用する
@@ -404,6 +427,6 @@ npm run build
 npm pack
 ```
 
-ビルド後に `node tests/fields.ts` で列の型と必須指定を検証できます。`node tests/permissions.ts` はポリシーの自動検出、重複の拒否、テーブル・列参照の SQL 生成を確認します。`tests/config.ts` は認証列のマッピング、Worker のロール、公開テーブルの切り替えを検証します。`tests/query.ts` は PostgreSQL 17 を使って RLS、Query の書き込み拒否、Mutation の更新と戻り値、権限エラー時のロールバックを検証します。スキーマとロールを作成できる専用のテスト DB を `FELIX_TEST_DATABASE_URL` に指定し、`node tests/config.ts` と `node tests/query.ts` を実行してください。
+ビルド後に `node tests/fields.ts` で列の型と必須指定を検証できます。`node tests/permissions.ts` はポリシーの自動検出、重複の拒否、テーブル・列参照の SQL 生成を確認します。`tests/config.ts` は CLI での事前登録と重複拒否、認証列のマッピング、Worker のロール、公開テーブルの切り替えを検証します。`tests/query.ts` は PostgreSQL 17 を使って RLS、Query の書き込み拒否、Mutation の更新と戻り値、権限エラー時のロールバックを検証します。スキーマとロールを作成できる専用のテスト DB を `FELIX_TEST_DATABASE_URL` に指定し、`node tests/config.ts` と `node tests/query.ts` を実行してください。
 
 リリース時は package.json とロックファイルのバージョンを更新し、対応する Git タグの GitHub Release に npm pack の成果物を添付します。

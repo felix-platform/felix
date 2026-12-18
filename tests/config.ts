@@ -12,34 +12,13 @@ import { createProvider } from "../dist/auth/oidc.js";
 import { createTokens } from "../dist/auth/tokens.js";
 import { createWorkerDb } from "../dist/sdk/workerDb.js";
 import { verifyLogin } from "./login.ts";
+import { portal } from "./felix.config.ts";
+import { verifyUserCreate } from "./userCreate.ts";
 
-const url = process.env.FELIX_TEST_DATABASE_URL;
-if (!url)
-  throw Error("Set FELIX_TEST_DATABASE_URL to a disposable test database");
 const webDir = await mkdtemp(join(tmpdir(), "felix-config-"));
-type Config = Parameters<typeof defineConfig>[0];
-const profile: Config["auth"]["userProfile"] = {
-  table: "members",
-  identity: { iss: "realm", sub: "externalId" },
-  active: "enabled",
-  role: { via: "teamKey", field: "teams.access" },
-};
-const config = {
-  name: "portal",
-  db: {
-    dialect: "postgresql",
-    schema: ["./fixtures/profile.ts"],
-    out: "./migrations",
-    dbCredentials: { url },
-  },
-  auth: { provider: "oidc", userProfile: profile },
-  graphql: {
-    schema: "felix_config_test",
-    dbRole: "felix_config_reader",
-    expose: ["projects"],
-  },
-  webDir,
-} satisfies Config;
+const config = { ...portal, webDir };
+const profile = config.auth.userProfile;
+const url = config.db.dbCredentials.url;
 const app = defineConfig(config);
 assert.throws(
   () =>
@@ -125,6 +104,7 @@ try {
       IDP_CLIENT_SECRET: randomBytes(16).toString("hex"),
       SESSION_SECRET: randomBytes(32).toString("hex"),
     });
+    await verifyUserCreate(client);
     await verifyLogin(config.auth, tables, drizzle(client));
     const { routes } = databaseAuth(
       config.name,
