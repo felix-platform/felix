@@ -48,9 +48,32 @@ export default defineConfig({
 
 3つのモジュールをまとめて `@felix/sdk` として配布します。アプリからは `defineConfig`、`definePermissions`、`transactionDb` をインポートできます。
 
-- [packages/sdk](packages/sdk) は設定、CLI、権限定義、DBOS を管理します。
-- [packages/engine](packages/engine) は Hono、PostGraphile、トランザクションを扱います。
-- [packages/auth](packages/auth) は OIDC、JWT、Cookie を扱います。
+### ディレクトリ構成と各ファイルの役割
+
+```text
+packages/
+├── sdk/
+│   ├── index.ts                    # defineConfig の設定に従い、認証・API・Worker を組み立てる
+│   ├── cli.ts                      # felix コマンドで設定を読み、起動・移行・型生成を実行する
+│   ├── dbos.ts                     # DBOS の管理テーブルを初期化し、キュー登録用の権限を付与する
+│   ├── grafastContext.ts           # GraphQL の実行コンテキストに DBOS クライアントの型を追加する
+│   ├── moduleDiscovery.ts          # 設定のパスパターンに一致するファイルを重複なく列挙する
+│   ├── permissions.ts              # 共通の権限定義から RLS ポリシーと操作可否の判定条件を作る
+│   ├── tableRegistry.ts            # Drizzle のテーブルを収集し、認証用テーブルの必須列と型を検証する
+│   └── worker.ts                   # Workflow と Schedule を読み込み、DBOS Worker を起動・停止する
+├── engine/
+│   ├── index.ts                    # PostGraphile を初期化し、RLS 用にユーザー ID とロールを PostgreSQL に渡す
+│   ├── httpServer.ts               # Hono に認証と GraphQL のルートを登録し、リクエストの送信元を検証する
+│   ├── schemaExporter.ts           # GraphQL スキーマをファイルに書き出す
+│   ├── transactionDb.ts            # PostGraphile と同じトランザクションで Drizzle を使えるようにする
+│   └── viewerPermissionsPlugin.ts  # 操作可否を返す viewerCanXXX フィールドを GraphQL に追加する
+└── auth/
+    ├── index.ts                    # ログイン・コールバック・ユーザー取得・ログアウトとセッション確認を処理する
+    ├── oidc.ts                     # 接続先を検証し、IdP と通信する OIDC クライアントを作る
+    └── tokens.ts                   # セッション JWT の署名・検証とログイン中の一時データの暗号化・復号を行う
+```
+
+### ビルドと配布
 
 ```sh
 npm ci
