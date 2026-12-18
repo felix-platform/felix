@@ -171,6 +171,9 @@ try {
     const schema = await readFile(path, "utf8");
     assert.match(schema, /allProjects/);
     assert.match(schema, /createProject/);
+    for (const action of ["Update", "Delete", "Approve"]) {
+      assert.equal(schema.split("viewerCan" + action + ": Boolean!").length, 2);
+    }
     assert.doesNotMatch(schema, /member|team|privateNote/i);
     await withTables(["members", "projects"]).run(
       "export-schema",
@@ -180,7 +183,7 @@ try {
     await withTables([]).run("export-schema", import.meta.filename);
     assert.doesNotMatch(
       await readFile(path, "utf8"),
-      /member|team|privateNote|project/i,
+      /member|team|privateNote|project|viewerCan/i,
     );
     await client.query("DROP TABLE felix_config_test.projects CASCADE");
     await assert.rejects(

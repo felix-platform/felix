@@ -11,7 +11,7 @@ export type EngineConfig = Omit<
   permissions?: string[] | EngineOptions["permissions"];
 };
 export async function loadEngine(
-  { resolvers = [], plugins = [], permissions, ...options }: EngineConfig,
+  { resolvers = [], plugins = [], permissions = [], ...options }: EngineConfig,
   tables: Tables,
   cwd: string,
 ) {

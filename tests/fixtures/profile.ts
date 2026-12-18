@@ -1,3 +1,4 @@
+import { definePermissions } from "@felix/sdk";
 import { boolean, integer, pgSchema, text } from "drizzle-orm/pg-core";
 
 const db = pgSchema("felix_config_test");
@@ -18,9 +19,32 @@ export const members = db.table("members", {
     .references(() => teams.key),
 });
 
-export const projects = db.table("projects", {
-  id: integer().primaryKey(),
-  owner: text()
-    .notNull()
-    .references(() => members.id),
+const projectAccess = definePermissions({
+  table: "projects",
+  rules({ record, user, sql }) {
+    const own = sql`${record.owner} = ${user.id}`;
+    return {
+      scope: { name: "own", using: own },
+      update: {
+        name: "edit",
+        using: own,
+        withCheck: own,
+        actions: {
+          Approve: { allow: sql`${user.role} = 'EDITOR'`, withCheck: own },
+        },
+      },
+      delete: { name: "remove", using: own },
+    };
+  },
 });
+
+export const projects = db.table(
+  "projects",
+  {
+    id: integer().primaryKey(),
+    owner: text()
+      .notNull()
+      .references(() => members.id),
+  },
+  (columns) => projectAccess.policies(columns),
+);

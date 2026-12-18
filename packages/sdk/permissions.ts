@@ -1,5 +1,10 @@
 import { sql, type SQL, getTableColumns } from "drizzle-orm";
-import { pgPolicy, type PgColumn } from "drizzle-orm/pg-core";
+import {
+  getTableConfig,
+  pgPolicy,
+  type PgColumn,
+  type PgPolicy,
+} from "drizzle-orm/pg-core";
 import type { createEngine } from "../engine/index.js";
 import type { Tables } from "./tableRegistry.js";
 import { findModuleFiles } from "./moduleDiscovery.js";
@@ -67,19 +72,22 @@ function evaluate<T>(
   return { ...rules, viewer };
 }
 
+type Permissions = ReturnType<typeof definePermissions>;
+const permissionByScope = new WeakMap<PgPolicy, Permissions>();
+
 export function definePermissions(definition: Definition) {
-  return {
+  const permissions = {
     table: definition.table,
     policies(columns: Columns) {
       const rules = evaluate<SQL>(definition, columns, sql, (c) => sql`${c}`);
       const { scope, insert, update } = rules;
-      const policies = [
-        pgPolicy(scope.name, {
-          for: "all",
-          using: scope.using,
-          withCheck: scope.using,
-        }),
-      ];
+      const scopePolicy = pgPolicy(scope.name, {
+        for: "all",
+        using: scope.using,
+        withCheck: scope.using,
+      });
+      permissionByScope.set(scopePolicy, permissions);
+      const policies = [scopePolicy];
       if (insert)
         policies.push(
           pgPolicy(insert.name, {
@@ -114,6 +122,7 @@ export function definePermissions(definition: Definition) {
       });
     },
   };
+  return permissions;
 }
 
 export async function loadPermissions(
@@ -121,25 +130,44 @@ export async function loadPermissions(
   tables: Tables,
   schema: string,
   cwd: string,
-): Promise<Viewer> {
-  const providers = new Map<string, Viewer>();
+): Promise<Viewer | undefined> {
+  const definitions = new Map<string, Permissions>();
+  function register(permissions: Permissions) {
+    const existing = definitions.get(permissions.table);
+    if (existing && existing !== permissions)
+      throw Error("Duplicate permissions for " + permissions.table);
+    definitions.set(permissions.table, permissions);
+  }
+
+  for (const table of tables.values()) {
+    const config = getTableConfig(table);
+    if ((config.schema ?? "public") !== schema) continue;
+    for (const policy of config.policies) {
+      const permissions = permissionByScope.get(policy);
+      if (!permissions) continue;
+      if (permissions.table !== config.name)
+        throw Error(
+          `Permissions for ${permissions.table} attached to ${config.name}`,
+        );
+      register(permissions);
+    }
+  }
   for (const file of await findModuleFiles(patterns, cwd)) {
     const { permissions } = (await import(file)) as {
-      permissions?: ReturnType<typeof definePermissions>;
+      permissions?: Permissions;
     };
     if (!permissions) throw Error("Missing permissions export in " + file);
-    const table = tables.get(schema + "." + permissions.table);
-    if (!table) throw Error("Unknown permission table in " + file);
-    if (providers.has(permissions.table))
-      throw Error("Duplicate permissions for " + permissions.table);
-    providers.set(
-      permissions.table,
-      permissions.viewer(getTableColumns(table)),
-    );
+    register(permissions);
   }
+  if (!definitions.size) return;
+  const providers = Array.from(definitions.values(), (permissions) => {
+    const table = tables.get(schema + "." + permissions.table);
+    if (!table) throw Error("Unknown permission table " + permissions.table);
+    return permissions.viewer(getTableColumns(table));
+  });
   return (fragment, column) => {
     const result: ReturnType<Viewer> = {};
-    for (const provide of providers.values())
+    for (const provide of providers)
       Object.assign(result, provide(fragment, column));
     return result;
   };

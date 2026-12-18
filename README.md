@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.20.0/felix-sdk-0.20.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.21.0/felix-sdk-0.21.0.tgz
 npx felix --help
 ```
 
@@ -35,7 +35,6 @@ export default defineConfig({
     schema: "crm",
     dbRole: "app_user",
     expose: ["customers", "invoices"],
-    permissions: ["./src/permissions/**/*.ts"],
     resolvers: ["./src/resolvers/**/*.ts"],
   },
   worker: {
@@ -68,6 +67,37 @@ export default defineConfig({
 | `felix codegen` | スキーマ出力後に webDir の codegen.ts で GraphQL Code Generator を実行 |
 
 移行にはアプリ側に `drizzle-kit`、型生成には Web 側に `@graphql-codegen/cli` が必要です。認証には [Felix IdP](https://github.com/felix-platform/felix-idp) などの OIDC プロバイダーを使います。[設定例と必要な環境変数](https://github.com/felix-platform/felix-sample-app#felix-idp-の接続設定) を参照してください。
+
+## テーブルと同じファイルで権限を定義する
+
+`db.schema` に含まれるファイルに `definePermissions` を書き、Drizzle テーブルの追加設定に `...permissions.policies(t)` を渡します。テーブルを export すれば、権限変数はファイル内で好きな名前を付けられます。
+
+```ts
+import { definePermissions } from "@felix/sdk";
+import { pgSchema, text, uuid } from "drizzle-orm/pg-core";
+
+const permissions = definePermissions({
+  table: "customers",
+  rules({ sql, record, user }) {
+    const own = sql`${record.owner} = ${user.id}`;
+    return {
+      scope: { name: "own_customers", using: own },
+      delete: { name: "delete_own", using: own },
+    };
+  },
+});
+
+export const customers = pgSchema("crm").table(
+  "customers",
+  { id: uuid().primaryKey(), owner: text().notNull() },
+  (t) => [...permissions.policies(t)],
+);
+```
+
+- Drizzle Kit はこの設定から RLS の移行 SQL を作ります。条件を変更したら `felix generate` で差分を確認し、`felix migrate` で適用します。
+- API 起動時とスキーマ出力時に SDK がテーブルに付いた権限を検出します。例では `graphql.expose` に含めた `customers` に `viewerCanDelete` が追加されます。`update` からは `viewerCanUpdate`、`update.actions.Approve` からは `viewerCanApprove` が生成されます。
+- `table` は物理テーブル名に合わせます。同じテーブルに異なる定義を複数付けるとエラーになります。通常の `pgPolicy` も併用できます。
+- 従来の `graphql.permissions` による別ファイル指定も使えます。テーブル側ですでに `...permissions.policies(t)` を適用していれば、定義を移してパス指定を削除できます。移動だけなら DB の変更はありません。
 
 ## Drizzle の列から GraphQL の型を取得する
 
@@ -295,14 +325,14 @@ packages/
 │   ├── cli.ts                      # felix コマンドで設定を読み、起動・移行・型生成を実行する
 │   ├── dbos.ts                     # DBOS の管理テーブルを初期化し、キュー登録権限と ctx.dbos の型を定義する
 │   ├── databaseAuth.ts             # API で発行元と有効ユーザーを照合し、ロールを取得する
-│   ├── loadEngine.ts               # Resolver と権限定義を読み込み、エンジンの設定を組み立てる
+│   ├── loadEngine.ts               # Resolver の読み込みとテーブルの権限検出を行い、エンジンの設定を組み立てる
 │   ├── workerDb.ts                 # Worker の DB 接続を管理し、読み取り専用トランザクションで RLS を適用する
 │   ├── moduleDiscovery.ts          # 設定のパスパターンに一致するファイルを重複なく列挙する
 │   ├── resolver.ts                 # Query と Mutation の GraphQL 入出力型と実行ユーザーの取得を共通化する
 │   ├── fields.ts                   # Drizzle の列から GraphQL の型を取得し、nullable で必須指定を外す
 │   ├── query.ts                    # 読み取り専用の Query と返却型を登録する
 │   ├── mutation.ts                 # Mutation を登録し、同じトランザクションの db・user・enqueue を渡す
-│   ├── permissions.ts              # 共通の権限定義から RLS ポリシーと操作可否の判定条件を作る
+│   ├── permissions.ts              # RLS ポリシーを生成し、テーブルに付いた定義から操作可否を判定する
 │   ├── tableRegistry.ts            # Drizzle のテーブルを収集し、認証列とロールの外部キーを解決する
 │   ├── workflow.ts                 # Workflow の登録、ステップの実行と再試行を管理する
 │   ├── schedule.ts                 # 定期実行の時刻と対象 Workflow を登録する
@@ -327,6 +357,6 @@ npm run build
 npm pack
 ```
 
-ビルド後に `node tests/fields.ts` で列の型と必須指定を検証できます。`tests/config.ts` は認証列のマッピング、Worker のロール、公開テーブルの切り替えを検証します。`tests/query.ts` は PostgreSQL 17 を使って RLS、Query の書き込み拒否、Mutation の更新と戻り値、権限エラー時のロールバックを検証します。スキーマとロールを作成できる専用のテスト DB を `FELIX_TEST_DATABASE_URL` に指定し、`node tests/config.ts` と `node tests/query.ts` を実行してください。
+ビルド後に `node tests/fields.ts` で列の型と必須指定を検証できます。`node tests/permissions.ts` はポリシーの自動検出と重複の拒否を確認します。`tests/config.ts` は認証列のマッピング、Worker のロール、公開テーブルの切り替えを検証します。`tests/query.ts` は PostgreSQL 17 を使って RLS、Query の書き込み拒否、Mutation の更新と戻り値、権限エラー時のロールバックを検証します。スキーマとロールを作成できる専用のテスト DB を `FELIX_TEST_DATABASE_URL` に指定し、`node tests/config.ts` と `node tests/query.ts` を実行してください。
 
 リリース時は package.json とロックファイルのバージョンを更新し、対応する Git タグの GitHub Release に npm pack の成果物を添付します。
