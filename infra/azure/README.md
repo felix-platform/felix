@@ -26,7 +26,7 @@ output "deployment" {
 }
 ```
 
-`<commit>` を確認済みのコミットに置き換え、3モジュールで揃える。`environment` は `staging` または `production`。環境別にネットワーク帯域とサブスクリプションを選択する。リソース名には環境名を付ける。DB バックアップは staging で7日、production で35日保持する。DB とファイル共有には誤削除防止を設定している。サイジング、冗長化、復旧テスト、監視通知は運用要件に合わせて設計する。
+`<commit>` を確認済みのコミットに置き換え、3モジュールで揃える。`environment` は `staging` または `production`。環境別にネットワーク帯域とサブスクリプションを選択する。リソース名には環境名を付ける。DB バックアップは staging で7日、production で35日保持する。DB とファイル共有には誤削除防止を設定している。サイジング、冗長化、復旧方針、監視通知は運用要件に合わせて設計する。
 
 ## イメージと権限の契約
 
@@ -35,16 +35,3 @@ output "deployment" {
 - API の Key Vault に `idp-issuer`、`idp-client-id`、`idp-client-secret` を別途設定する。API のセッション鍵は環境ごとに生成する。Worker の読み取り権限は実行用の `database-url` に限定する。
 - Job の `DATABASE_URL` は管理用 Vault の `felix_migrator`、`RUNTIME_DATABASE_URL` は `felix_runtime` 用。Job の `command` でアプリ固有のマイグレーション、実行用ログインの作成と権限設定、マスター投入を行う。通常の API と Worker は後者の URL だけを `DATABASE_URL` で受け取る。
 - 基盤作成の実行者は固定し、ロール割り当てを作成する権限も用意する。基盤 state は DB パスワード、セッション鍵、ストレージキーを含む。環境別の非公開バックエンドでアクセス制御し、リリース用 ID と分離する。出力の `deployment` に秘密値は含めない。
-
-## 検証
-
-```sh
-terraform fmt -check -recursive infra/azure
-for module in infra/azure infra/azure/migration infra/azure/apps; do
-  terraform -chdir="$module" init -backend=false
-  terraform -chdir="$module" validate
-  terraform -chdir="$module" test
-done
-```
-
-テストはモックプロバイダーで実行する。リソース作成や Azure の利用料金は発生しない。
