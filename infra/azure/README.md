@@ -2,13 +2,26 @@
 
 顧客の Azure サブスクリプションに Felix アプリを配置する。Terraform 1.11 以上を使い、呼び出し側で AzureRM 4.x のプロバイダーと state の保存先を設定する。実行例は [felix-sample-app](https://github.com/felix-platform/felix-sample-app) を参照。
 
+## モジュール構成
+
+[基盤の main.tf](main.tf) は環境ごとの名前と設定を決め、リソースグループ、共通の Container Apps 環境、API・Worker・移行ジョブ用のマネージド ID を管理する。基盤から次の6モジュールを呼び出す。
+
+| モジュール | 管理対象 |
+| --- | --- |
+| [network](modules/network) | VNet、Container Apps と PostgreSQL の委任サブネット |
+| [postgresql](modules/postgresql) | PostgreSQL 17、DB、専用のプライベート DNS、バックアップ保持期間、接続情報 |
+| [container-registry](modules/container-registry) | ACR と各マネージド ID の `AcrPull` 権限 |
+| [key-vault](modules/key-vault) | 実行用と移行用の Vault、DB 接続先、セッション鍵、読み取り権限 |
+| [storage](modules/storage) | ストレージアカウント、Azure Files 共有、Container Apps 環境への登録 |
+| [monitoring](modules/monitoring) | Log Analytics ワークスペースとログ保持期間 |
+
 ## 適用順序
 
 | モジュール | 適用時期 | 管理対象 |
 | --- | --- | --- |
-| `infra/azure` | 初回と基盤変更時 | 環境別のリソースグループ、VNet、プライベート DNS、PostgreSQL 17、ACR、Container Apps 環境、Log Analytics、Key Vault、Azure Files |
-| [migration](migration) | リリースごと | 登録済みバックエンドイメージを使う手動起動の Container Apps Job |
-| [apps](apps) | 移行成功後 | 同じネットワークを共有する Web・API の2コンテナと、非公開の DBOS Worker |
+| [infra/azure](main.tf) | 初回と基盤変更時 | 上記の共通リソースと6モジュール |
+| [modules/container-app-job](modules/container-app-job) | リリースごと | 登録済みバックエンドイメージを使う手動起動の Container Apps Job |
+| [modules/container-apps](modules/container-apps) | 移行成功後 | 同じネットワークを共有する Web・API の2コンテナと、非公開の DBOS Worker |
 
 各段階に専用の Terraform state を用意する。基盤の `deployment` 出力を後続の2モジュールに渡す。Job の作成後に CI が起動し、**その実行 ID** の成功を待つ。CI は実行順序とビルドを管理し、イメージの変更は Terraform に任せる。
 
@@ -26,7 +39,11 @@ output "deployment" {
 }
 ```
 
-`<commit>` を確認済みのコミットに置き換え、3モジュールで揃える。`environment` は `staging` または `production`。環境別にネットワーク帯域とサブスクリプションを選択する。リソース名には環境名を付ける。DB バックアップは staging で7日、production で35日保持する。DB とファイル共有には誤削除防止を設定している。サイジング、冗長化、復旧方針、監視通知は運用要件に合わせて設計する。
+`<commit>` は基盤、移行ジョブ、アプリの3か所で同じコミットに固定する。`environment` は `staging` または `production`。環境別にネットワーク帯域とサブスクリプションを選択する。リソース名には環境名を付ける。DB バックアップは staging で7日、production で35日保持する。DB とファイル共有には誤削除防止を設定している。サイジング、冗長化、復旧方針、監視通知は運用要件に合わせて設計する。
+
+## 分割前の構成から更新する場合
+
+既存のバックエンド、state のキー、呼び出し側の `module` 名は維持する。移行ジョブの参照先は `//infra/azure/modules/container-app-job`、アプリは `//infra/azure/modules/container-apps` に変更する。各段階で `terraform init` を再実行する。基盤内で移動したリソースの旧アドレスは [moved.tf](moved.tf) に対応付けている。適用前に環境ごとの `terraform plan` で移動先を確認し、意図しない削除や再作成があれば適用を止める。
 
 ## イメージと権限の契約
 

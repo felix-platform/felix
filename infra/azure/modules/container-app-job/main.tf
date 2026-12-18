@@ -1,33 +1,3 @@
-variable "deployment" {
-  description = "The deployment output from the Azure foundation."
-  type = object({
-    name           = string
-    environment    = string
-    location       = string
-    subscription   = string
-    group          = string
-    environment_id = string
-    registry       = string
-    vault_uri      = string
-    identities     = map(string)
-    tags           = map(string)
-    migrator_uri   = string
-  })
-}
-
-variable "backend_digest" {
-  type = string
-  validation {
-    condition     = can(regex("^sha256:[0-9a-f]{64}$", var.backend_digest))
-    error_message = "Use an immutable backend image digest."
-  }
-}
-
-variable "command" {
-  type    = list(string)
-  default = ["npm", "run", "migrate"]
-}
-
 locals {
   target   = var.deployment
   identity = local.target.identities.migrate
@@ -86,8 +56,4 @@ resource "azurerm_container_app_job" "migration" {
       }
     }
   }
-}
-
-output "name" {
-  value = azurerm_container_app_job.migration.name
 }

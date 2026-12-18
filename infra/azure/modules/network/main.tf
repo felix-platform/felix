@@ -1,14 +1,14 @@
 resource "azurerm_virtual_network" "app" {
-  name                = "vnet-${local.prefix}"
-  resource_group_name = azurerm_resource_group.app.name
-  location            = var.location
+  name                = var.name
+  resource_group_name = var.resource_group.name
+  location            = var.resource_group.location
   address_space       = [var.vnet_cidr]
-  tags                = local.tags
+  tags                = var.resource_group.tags
 }
 
 resource "azurerm_subnet" "apps" {
   name                 = "apps"
-  resource_group_name  = azurerm_resource_group.app.name
+  resource_group_name  = var.resource_group.name
   virtual_network_name = azurerm_virtual_network.app.name
   address_prefixes     = [cidrsubnet(var.vnet_cidr, 7, 0)]
   service_endpoints    = ["Microsoft.Storage"]
@@ -23,7 +23,7 @@ resource "azurerm_subnet" "apps" {
 
 resource "azurerm_subnet" "postgres" {
   name                 = "postgres"
-  resource_group_name  = azurerm_resource_group.app.name
+  resource_group_name  = var.resource_group.name
   virtual_network_name = azurerm_virtual_network.app.name
   address_prefixes     = [cidrsubnet(var.vnet_cidr, 8, 2)]
   service_endpoints    = ["Microsoft.Storage"]
@@ -34,18 +34,4 @@ resource "azurerm_subnet" "postgres" {
       actions = ["Microsoft.Network/virtualNetworks/subnets/join/action"]
     }
   }
-}
-
-resource "azurerm_private_dns_zone" "postgres" {
-  name                = "${local.prefix}.private.postgres.database.azure.com"
-  resource_group_name = azurerm_resource_group.app.name
-  tags                = local.tags
-}
-
-resource "azurerm_private_dns_zone_virtual_network_link" "postgres" {
-  name                  = "postgres"
-  resource_group_name   = azurerm_resource_group.app.name
-  private_dns_zone_name = azurerm_private_dns_zone.postgres.name
-  virtual_network_id    = azurerm_virtual_network.app.id
-  tags                  = local.tags
 }
