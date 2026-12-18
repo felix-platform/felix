@@ -1,0 +1,48 @@
+{
+  "name": "@felix/sdk",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.20.0"
+  },
+  "repository": "github:felix-platform/felix",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/sdk/index.d.ts",
+      "default": "./dist/sdk/index.js"
+    }
+  },
+  "bin": {
+    "felix": "dist/sdk/cli.js"
+  },
+  "scripts": {
+    "build": "tsc && chmod +x dist/sdk/cli.js",
+    "prepack": "npm run build",
+    "lint": "eslint packages --max-warnings 0",
+    "format": "prettier --write packages"
+  },
+  "dependencies": {
+    "@dbos-inc/dbos-sdk": "^5.8.0",
+    "@hono/node-server": "^2.1.13",
+    "drizzle-orm": "^0.45.4",
+    "graphql": "^16.15.0",
+    "hono": "^4.13.27",
+    "jose": "^6.3.1",
+    "openid-client": "^6.9.1",
+    "pg": "^8.23.1",
+    "postgraphile": "^5.3.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "jiti": "^2.7.0",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.76.0",
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1"
+  }
+}

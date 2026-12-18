@@ -1,0 +1,146 @@
+import { sql, type SQL, getTableColumns } from "drizzle-orm";
+import { pgPolicy, type PgColumn } from "drizzle-orm/pg-core";
+import type { createEngine } from "../engine/index.js";
+import type { Tables } from "./tables.js";
+import { files } from "./files.js";
+
+type Viewer = NonNullable<Parameters<typeof createEngine>[0]["permissions"]>;
+type Context<T> = {
+  sql: (strings: TemplateStringsArray, ...values: T[]) => T;
+  record: Record<string, T>;
+  user: { id: T; role: T };
+};
+type Rules<T> = {
+  scope: { name: string; using: T };
+  insert?: { name: string; withCheck: T };
+  update?: {
+    name: string;
+    using: T;
+    withCheck: T;
+    actions?: Record<string, { allow: T; withCheck: T }>;
+  };
+  delete?: { name: string; using: T };
+};
+type Definition = { table: string; rules: <T>(ctx: Context<T>) => Rules<T> };
+type Columns = Record<string, PgColumn>;
+
+function evaluate<T>(
+  definition: Definition,
+  columns: Columns,
+  fragment: Context<T>["sql"],
+  column: (col: PgColumn) => T,
+) {
+  const rules = definition.rules<T>({
+    sql: fragment,
+    record: new Proxy<Record<string, T>>(
+      {},
+      {
+        get(_, key: string) {
+          if (!Object.hasOwn(columns, key))
+            throw Error(
+              "Unknown permission column " + definition.table + "." + key,
+            );
+          return column(columns[key]);
+        },
+      },
+    ),
+    user: {
+      id: fragment`current_setting('app.owner', true)`,
+      role: fragment`current_setting('app.user_role', true)`,
+    },
+  });
+  const viewer: Record<string, T> = {};
+  const { update } = rules;
+  if (update) viewer.viewerCanUpdate = update.using;
+  if (rules.delete) viewer.viewerCanDelete = rules.delete.using;
+  if (update) {
+    let check = update.withCheck;
+    for (const [name, action] of Object.entries(update.actions ?? {})) {
+      if (!/^[A-Z][_a-zA-Z0-9]*$/.test(name) || "viewerCan" + name in viewer)
+        throw Error("Invalid permission action " + name);
+      viewer["viewerCan" + name] =
+        fragment`(${update.using}) and (${action.allow})`;
+      check = fragment`(${check}) or ((${action.allow}) and (${action.withCheck}))`;
+    }
+    return { ...rules, update: { ...update, withCheck: check }, viewer };
+  }
+  return { ...rules, viewer };
+}
+
+export function definePermissions(definition: Definition) {
+  return {
+    table: definition.table,
+    policies(columns: Columns) {
+      const rules = evaluate<SQL>(definition, columns, sql, (c) => sql`${c}`);
+      const { scope, insert, update } = rules;
+      const policies = [
+        pgPolicy(scope.name, {
+          for: "all",
+          using: scope.using,
+          withCheck: scope.using,
+        }),
+      ];
+      if (insert)
+        policies.push(
+          pgPolicy(insert.name, {
+            as: "restrictive",
+            for: "insert",
+            withCheck: insert.withCheck,
+          }),
+        );
+      if (update)
+        policies.push(
+          pgPolicy(update.name, {
+            as: "restrictive",
+            for: "update",
+            using: update.using,
+            withCheck: update.withCheck,
+          }),
+        );
+      if (rules.delete)
+        policies.push(
+          pgPolicy(rules.delete.name, {
+            as: "restrictive",
+            for: "delete",
+            using: rules.delete.using,
+          }),
+        );
+      return policies;
+    },
+    viewer(columns: Columns): Viewer {
+      return (fragment, column) => ({
+        [definition.table]: evaluate(definition, columns, fragment, column)
+          .viewer,
+      });
+    },
+  };
+}
+
+export async function loadPermissions(
+  patterns: string[],
+  tables: Tables,
+  schema: string,
+  cwd: string,
+): Promise<Viewer> {
+  const providers = new Map<string, Viewer>();
+  for (const file of await files(patterns, cwd)) {
+    const { permissions } = (await import(file)) as {
+      permissions?: ReturnType<typeof definePermissions>;
+    };
+    if (!permissions) throw Error("Missing permissions export in " + file);
+    const table = tables.get(schema + "." + permissions.table);
+    if (!table) throw Error("Unknown permission table in " + file);
+    if (providers.has(permissions.table))
+      throw Error("Duplicate permissions for " + permissions.table);
+    providers.set(
+      permissions.table,
+      permissions.viewer(getTableColumns(table)),
+    );
+  }
+  return (fragment, column) => {
+    const result: ReturnType<Viewer> = {};
+    for (const provide of providers.values())
+      Object.assign(result, provide(fragment, column));
+    return result;
+  };
+}
