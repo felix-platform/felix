@@ -59,11 +59,13 @@ const stats = defineQuery({
 const entries = defineQuery({
   name: "invoiceEntries",
   table: "invoices",
+  input: { min: "Int" },
   returns: [{ amount: "Int!" }],
-  async resolve(_, { db }) {
+  async resolve({ min }, { db }) {
     return db
       .select({ amount: invoices.amount })
       .from(invoices)
+      .where(min == null ? undefined : gte(invoices.amount, min))
       .orderBy(invoices.id);
   },
 });
@@ -189,6 +191,28 @@ try {
         },
       });
       assert.equal((await request("", query)).status, 401);
+      const optional = await request(
+        "a",
+        `query Entries($filter: InvoiceEntriesInput) {
+          omitted: invoiceEntries { amount }
+          empty: invoiceEntries(input: {}) { amount }
+          explicitNull: invoiceEntries(input: null) { amount }
+          variable: invoiceEntries(input: $filter) { amount }
+          filtered: invoiceEntries(input: { min: 15 }) { amount }
+        }`,
+      );
+      const all = [{ amount: 10 }, { amount: 20 }];
+      assert.deepEqual(await optional.json(), {
+        data: {
+          omitted: all,
+          empty: all,
+          explicitNull: all,
+          variable: all,
+          filtered: [{ amount: 20 }],
+        },
+      });
+      const missing = await request("a", "{ invoiceStats { count } }");
+      assert.ok((await missing.json()).errors?.length);
       const invalid = await request("a", query, { input: {} });
       assert.ok((await invalid.json()).errors?.length);
       const update = await request(

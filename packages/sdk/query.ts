@@ -48,6 +48,11 @@ export function defineQuery<
 }): GraphileConfig.Plugin {
   const prefix = typePrefix(name);
   const inputFields = input && fieldDefinitions(input);
+  const required =
+    input && Object.values(input).some((type) => type.endsWith("!"));
+  const argument = inputFields
+    ? `(input: ${prefix}Input${required ? "!" : ""})`
+    : "";
   const list = Array.isArray(returns);
   const item: Item = list ? returns[0] : returns;
   const fields = typeof item === "string" ? null : fieldDefinitions(item);
@@ -61,7 +66,7 @@ export function defineQuery<
         ${inputFields ? `input ${prefix}Input { ${inputFields} }` : ""}
         ${fields ? `type ${prefix}Result { ${fields} }` : ""}
         extend type Query {
-          ${name}${inputFields ? `(input: ${prefix}Input!)` : ""}: ${list ? `[${result}]!` : result}
+          ${name}${argument}: ${list ? `[${result}]!` : result}
         }
       `,
       objects: {

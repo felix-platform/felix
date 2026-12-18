@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.8.0/felix-sdk-0.8.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.9.0/felix-sdk-0.9.0.tgz
 npx felix --help
 ```
 
@@ -50,38 +50,54 @@ export default defineConfig({
 
 ```ts
 import { defineQuery } from "@felix/sdk";
-import { count, eq, sum } from "drizzle-orm";
+import { count, eq, sql, sum } from "drizzle-orm";
+import { customers } from "../db/customers.ts";
 import { invoices } from "../db/invoices.ts";
 
 export default defineQuery({
   name: "invoiceStats",
-  table: "invoices",
-  input: { customerId: "UUID!" },
-  returns: { invoiceCount: "Int!", totalYen: "String!" },
+  table: "customers",
+  input: { customerId: "UUID" },
+  returns: [{ customerId: "UUID!", invoiceCount: "Int!", totalYen: "String!" }],
   async resolve({ customerId }, { db }) {
-    const [row] = await db
-      .select({ invoiceCount: count(), totalYen: sum(invoices.amount) })
-      .from(invoices)
-      .where(eq(invoices.customerId, customerId));
-    return { invoiceCount: row.invoiceCount, totalYen: row.totalYen ?? "0" };
+    return db
+      .select({
+        customerId: customers.id,
+        invoiceCount: count(invoices.id),
+        totalYen: sql<string>`coalesce(${sum(invoices.amount)}, 0)::text`,
+      })
+      .from(customers)
+      .leftJoin(invoices, eq(invoices.customerId, customers.id))
+      .where(customerId == null ? undefined : eq(customers.id, customerId))
+      .groupBy(customers.id);
   },
 });
 ```
 
-`felix codegen` で以下の操作からクライアントの型を生成できます。`input` の型名はフィールド名の先頭を大文字にして `Input` を付けたものです。
+全項目が任意の場合、一覧では `input` を省略できます。詳細では同じ Query に顧客 ID を渡します。`felix codegen` で以下の操作からクライアントの型を生成できます。
 
 ```graphql
-query InvoiceStats($input: InvoiceStatsInput!) {
-  invoiceStats(input: $input) {
+query AllInvoiceStats {
+  invoiceStats {
+    customerId
+    invoiceCount
+    totalYen
+  }
+}
+
+query CustomerInvoiceStats($customerId: UUID!) {
+  invoiceStats(input: { customerId: $customerId }) {
     invoiceCount
     totalYen
   }
 }
 ```
 
-- `table` は PostGraphile の接続に使うリソース名です。認証済みの `ctx.user.id` と `ctx.user.role` が RLS に適用されます。上の例では対象の顧客に参照できる請求書がない場合、件数は 0、金額は文字列の `"0"` です。
-- `input` を省略すると引数なしの Query になります。指定すると `input` オブジェクトが必須になり、末尾に `!` のない項目は省略または null を指定できます。
-- `returns` は単一の値（`"Int!"`）、フラットなオブジェクト（例では `InvoiceStatsResult!`）、またはそれらの一覧（`[{ amount: "Int!" }]` など）を指定できます。オブジェクトと一覧は非 null です。フィールドのスカラー型は Mutation と共通です。
+- `table` は PostGraphile の接続に使うリソース名です。認証済みの `ctx.user.id` と `ctx.user.role` が RLS に適用されます。上の例では請求書のない顧客も 0 件、金額 `"0"` で返します。閲覧できない顧客は結果に含めません。
+- `defineQuery` に `input` を定義しない場合、GraphQL に引数は生成されません。定義した場合は Query 名の先頭を大文字にして `Input` を付けた入力型が生成されます。
+- 全項目が任意なら、呼び出し時に `input` を省略するか `null` を指定すると、`resolve` は空オブジェクトを受け取ります。`input: {}` も使えます。
+- 必須項目（`"UUID!"` など）が1つでもあれば `input` 自体も必須です。末尾に `!` のない項目は引き続き省略または `null` を指定できます。
+- `returns` は単一の値（`"Int!"`）、フラットなオブジェクト、またはそれらの一覧（上の例では `[InvoiceStatsResult!]!`）を指定できます。オブジェクトと一覧は非 null です。フィールドのスカラー型は Mutation と共通です。
 - `ctx.db` は読み取り専用トランザクション上の Drizzle です。型として公開するのは `select`、`selectDistinct`、`selectDistinctOn` です。更新や `ctx.enqueue` は Mutation で行います。
 
 ## 業務用の Mutation を追加する
