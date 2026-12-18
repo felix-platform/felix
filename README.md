@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.22.0/felix-sdk-0.22.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.23.0/felix-sdk-0.23.0.tgz
 npx felix --help
 ```
 
@@ -105,7 +105,7 @@ export const customers = db.table(
 
 ### 権限ルールから別のテーブルを参照する
 
-`rules` の `sql` に Drizzle の PostgreSQL テーブルを直接渡せます。例えば [請求書](https://github.com/felix-platform/felix-sample-app/blob/main/apps/api/src/db/tables/invoices.ts) の参照範囲を、実行ユーザーが閲覧できる顧客に限定する場合は、次のように記述します。
+`rules` の `sql` に Drizzle のテーブル（`PgTable`）と列（`PgColumn`）を直接渡せます。例えば [請求書](https://github.com/felix-platform/felix-sample-app/blob/main/apps/api/src/db/tables/invoices.ts) の参照範囲を、実行ユーザーが閲覧できる顧客に限定する場合は、次のように記述します。
 
 ```ts
 import { definePermissions } from "@felix/sdk";
@@ -116,13 +116,13 @@ const permissions = definePermissions({
   rules: ({ sql, record }) => ({
     scope: {
       name: "own_invoices",
-      using: sql`exists (select 1 from ${customers} c where c.id = ${record.customerId})`,
+      using: sql`exists (select 1 from ${customers} where ${customers.id} = ${record.customerId})`,
     },
   }),
 });
 ```
 
-`${customers}` はスキーマ名とテーブル名を個別に引用した `"crm"."customers"` に展開されます。RLS と `viewerCan...` の条件で同じ書き方を使えます。参照先には実行ロールの SELECT 権限が必要で、参照先の RLS も適用されます。既存の SQL を置き換えたら、`felix generate` で引用符の変更を含むポリシー差分を確認してください。
+`${customers}` は `"crm"."customers"`、`${customers.id}` は `"crm"."customers"."id"` に展開されます。物理列名は Drizzle の定義から取得します。対象行の列は `${record.customerId}` と書けます。RLS と `viewerCan...` の条件で同じ書き方を使えます。参照先には実行ロールの SELECT 権限が必要で、参照先の RLS も適用されます。既存の SQL を置き換えたら、`felix generate` で引用符の変更を含むポリシー差分を確認してください。
 
 ## Drizzle の列から GraphQL の型を取得する
 
@@ -382,6 +382,6 @@ npm run build
 npm pack
 ```
 
-ビルド後に `node tests/fields.ts` で列の型と必須指定を検証できます。`node tests/permissions.ts` はポリシーの自動検出、重複の拒否、テーブル参照の SQL 生成を確認します。`tests/config.ts` は認証列のマッピング、Worker のロール、公開テーブルの切り替えを検証します。`tests/query.ts` は PostgreSQL 17 を使って RLS、Query の書き込み拒否、Mutation の更新と戻り値、権限エラー時のロールバックを検証します。スキーマとロールを作成できる専用のテスト DB を `FELIX_TEST_DATABASE_URL` に指定し、`node tests/config.ts` と `node tests/query.ts` を実行してください。
+ビルド後に `node tests/fields.ts` で列の型と必須指定を検証できます。`node tests/permissions.ts` はポリシーの自動検出、重複の拒否、テーブル・列参照の SQL 生成を確認します。`tests/config.ts` は認証列のマッピング、Worker のロール、公開テーブルの切り替えを検証します。`tests/query.ts` は PostgreSQL 17 を使って RLS、Query の書き込み拒否、Mutation の更新と戻り値、権限エラー時のロールバックを検証します。スキーマとロールを作成できる専用のテスト DB を `FELIX_TEST_DATABASE_URL` に指定し、`node tests/config.ts` と `node tests/query.ts` を実行してください。
 
 リリース時は package.json とロックファイルのバージョンを更新し、対応する Git タグの GitHub Release に npm pack の成果物を添付します。

@@ -1,8 +1,8 @@
-import { sql, type SQL, getTableColumns } from "drizzle-orm";
+import { is, sql, type SQL, getTableColumns } from "drizzle-orm";
 import {
   getTableConfig,
   pgPolicy,
-  type PgColumn,
+  PgColumn,
   type PgPolicy,
 } from "drizzle-orm/pg-core";
 import type {
@@ -118,10 +118,19 @@ export function definePermissions(definition: Definition) {
       return policies;
     },
     viewer(columns: Columns): ViewerPermissions {
-      return (fragment, column) => ({
-        [definition.table]: evaluate(definition, columns, fragment, column)
-          .viewer,
-      });
+      const rowColumns = new Set(Object.values(columns));
+      return (fragment, column) => {
+        const bindRow: typeof fragment = (strings, ...values) => {
+          const parts = values.map((value) =>
+            is(value, PgColumn) && rowColumns.has(value)
+              ? column(value)
+              : value,
+          );
+          return fragment(strings, ...parts);
+        };
+        const { viewer } = evaluate(definition, columns, bindRow, column);
+        return { [definition.table]: viewer };
+      };
     },
   };
   return permissions;

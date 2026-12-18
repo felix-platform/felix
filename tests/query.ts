@@ -40,13 +40,13 @@ const invoices = pgSchema(schema).table("invoices", {
   amount: integer().notNull(),
 });
 const reviewers = pgSchema(schema).table("Approval.Users", {
-  owner: text().primaryKey(),
+  owner: text("Reviewer.Id").primaryKey(),
 });
 const invoiceAccess = definePermissions({
   table: "invoices",
   rules({ sql, record, user }) {
     const own = sql`${record.owner} = ${user.id}`;
-    const reviewer = sql`exists (select 1 from ${reviewers} r where r.owner = ${record.owner})`;
+    const reviewer = sql`exists (select 1 from ${reviewers} where ${reviewers.owner} = ${invoices.owner})`;
     return {
       scope: { name: "own", using: own },
       update: {
@@ -294,7 +294,7 @@ try {
     CREATE TABLE ${schema}.invoices (id integer PRIMARY KEY, owner text NOT NULL, amount integer NOT NULL);
     INSERT INTO ${schema}.invoices VALUES (1,'a',10),(2,'a',20),(3,'b',100),
       (4,'c',2147483647),(5,'c',2147483647);
-    CREATE TABLE ${schema}."Approval.Users" (owner text PRIMARY KEY);
+    CREATE TABLE ${schema}."Approval.Users" ("Reviewer.Id" text PRIMARY KEY);
     INSERT INTO ${schema}."Approval.Users" VALUES ('a');
     GRANT SELECT ON ${schema}."Approval.Users" TO ${role};
     GRANT USAGE ON SCHEMA ${schema} TO ${role};
