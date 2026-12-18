@@ -1,5 +1,5 @@
 import { DBOS } from "@dbos-inc/dbos-sdk";
-import { files } from "./files.js";
+import { findModuleFiles } from "./moduleDiscovery.js";
 export type WorkerConfig = {
   name: string;
   workflows: string[];
@@ -24,12 +24,12 @@ export async function startWorker(
     }
   }
   try {
-    for (const file of await files(config.workflows, cwd)) {
+    for (const file of await findModuleFiles(config.workflows, cwd)) {
       const { queueName, onWorkerShutdown } = await import(file);
       if (queueName) queues.add(queueName);
       if (onWorkerShutdown) cleanup.add(onWorkerShutdown);
     }
-    for (const file of await files(config.schedules ?? [], cwd)) {
+    for (const file of await findModuleFiles(config.schedules ?? [], cwd)) {
       const { registerSchedules } = await import(file);
       if (typeof registerSchedules !== "function")
         throw Error("Missing registerSchedules in " + file);

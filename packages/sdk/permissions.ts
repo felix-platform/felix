@@ -1,8 +1,8 @@
 import { sql, type SQL, getTableColumns } from "drizzle-orm";
 import { pgPolicy, type PgColumn } from "drizzle-orm/pg-core";
 import type { createEngine } from "../engine/index.js";
-import type { Tables } from "./tables.js";
-import { files } from "./files.js";
+import type { Tables } from "./tableRegistry.js";
+import { findModuleFiles } from "./moduleDiscovery.js";
 
 type Viewer = NonNullable<Parameters<typeof createEngine>[0]["permissions"]>;
 type Context<T> = {
@@ -123,7 +123,7 @@ export async function loadPermissions(
   cwd: string,
 ): Promise<Viewer> {
   const providers = new Map<string, Viewer>();
-  for (const file of await files(patterns, cwd)) {
+  for (const file of await findModuleFiles(patterns, cwd)) {
     const { permissions } = (await import(file)) as {
       permissions?: ReturnType<typeof definePermissions>;
     };

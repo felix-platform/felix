@@ -4,10 +4,10 @@ import { makePgService } from "postgraphile/adaptors/pg";
 import {
   createViewerPlugin,
   type ViewerPermissions,
-} from "./viewerPermissions.js";
-export { startServer } from "./server.js";
+} from "./viewerPermissionsPlugin.js";
+export { startServer } from "./httpServer.js";
 export { transactionDb } from "./transactionDb.js";
-export { exportSchema } from "./exportSchema.js";
+export { exportSchema } from "./schemaExporter.js";
 
 type EngineOptions = {
   schema: string;

@@ -8,7 +8,7 @@ export default defineConfig([
     extends: [js.configs.recommended, tseslint.configs.recommended],
   },
   {
-    files: ["packages/sdk/context.ts"],
+    files: ["packages/sdk/grafastContext.ts"],
     rules: {
       "@typescript-eslint/no-namespace": ["error", { allowDeclarations: true }],
     },

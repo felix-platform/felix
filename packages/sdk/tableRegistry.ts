@@ -1,6 +1,6 @@
 import { getTableColumns, getTableUniqueName, is } from "drizzle-orm";
 import { PgTable, type AnyPgColumn } from "drizzle-orm/pg-core";
-import { files } from "./files.js";
+import { findModuleFiles } from "./moduleDiscovery.js";
 
 export type Tables = ReadonlyMap<string, PgTable>;
 
@@ -9,7 +9,7 @@ export async function loadTables(
   cwd: string,
 ): Promise<Tables> {
   const tables = new Map<string, PgTable>();
-  for (const file of await files(patterns, cwd)) {
+  for (const file of await findModuleFiles(patterns, cwd)) {
     for (const item of Object.values(await import(file))) {
       if (!is(item, PgTable)) continue;
       const key = getTableUniqueName(item);

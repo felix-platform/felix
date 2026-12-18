@@ -2,7 +2,7 @@ import { glob } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-export async function files(patterns: string[], cwd: string) {
+export async function findModuleFiles(patterns: string[], cwd: string) {
   const matches = new Set<string>();
   for (const pattern of patterns) {
     let found = false;

@@ -1,9 +1,9 @@
 export { transactionDb } from "../engine/index.js";
 export { definePermissions } from "./permissions.js";
 import { loadPermissions } from "./permissions.js";
-import "./context.js";
+import "./grafastContext.js";
 import { DBOSClient } from "@dbos-inc/dbos-sdk";
-import { files } from "./files.js";
+import { findModuleFiles } from "./moduleDiscovery.js";
 import type { WorkerConfig } from "./worker.js";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,7 +12,7 @@ import { createAuth } from "../auth/index.js";
 import { createEngine, exportSchema, startServer } from "../engine/index.js";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { loadTables, resolveAuthTables, type Tables } from "./tables.js";
+import { loadTables, resolveAuthTables, type Tables } from "./tableRegistry.js";
 
 type EngineOptions = Parameters<typeof createEngine>[0];
 type Config = {
@@ -82,7 +82,7 @@ async function loadEngine(
   cwd: string,
 ) {
   const registered = new Set(plugins);
-  for (const file of await files(resolvers, cwd)) {
+  for (const file of await findModuleFiles(resolvers, cwd)) {
     const mod = await import(file);
     const entries = Object.entries(mod).filter(
       ([key]) => key === "default" || key.endsWith("Plugin"),
