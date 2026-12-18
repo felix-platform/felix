@@ -20,7 +20,6 @@ export const members = db.table("members", {
 });
 
 const projectAccess = definePermissions({
-  table: "projects",
   rules({ sql, user }) {
     const own = sql`${projects.owner} = ${user.id}`;
     return {

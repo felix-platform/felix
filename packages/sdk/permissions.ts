@@ -27,7 +27,7 @@ type Rules<T> = {
   };
   delete?: { name: string; using: T };
 };
-type Definition = { table: string; rules: <T>(ctx: Context<T>) => Rules<T> };
+type Definition = { table?: string; rules: <T>(ctx: Context<T>) => Rules<T> };
 type Columns = Record<string, PgColumn>;
 
 function evaluate<T>(definition: Definition, fragment: PermissionSql<T>) {
@@ -99,7 +99,8 @@ export function definePermissions(definition: Definition) {
         );
       return policies;
     },
-    viewer(columns: Columns): ViewerPermissions {
+    viewer(columns: Columns, table = definition.table): ViewerPermissions {
+      if (!table) throw Error("Missing table for viewer permissions");
       const rowColumns = new Set(Object.values(columns));
       return (fragment, column) => {
         const bindRow: typeof fragment = (strings, ...values) => {
@@ -111,7 +112,7 @@ export function definePermissions(definition: Definition) {
           return fragment(strings, ...parts);
         };
         const { viewer } = evaluate(definition, bindRow);
-        return { [definition.table]: viewer };
+        return { [table]: viewer };
       };
     },
   };
@@ -125,11 +126,11 @@ export async function loadPermissions(
   cwd: string,
 ): Promise<ViewerPermissions | undefined> {
   const definitions = new Map<string, Permissions>();
-  function register(permissions: Permissions) {
-    const existing = definitions.get(permissions.table);
+  function register(name: string, permissions: Permissions) {
+    const existing = definitions.get(name);
     if (existing && existing !== permissions)
-      throw Error("Duplicate permissions for " + permissions.table);
-    definitions.set(permissions.table, permissions);
+      throw Error("Duplicate permissions for " + name);
+    definitions.set(name, permissions);
   }
 
   for (const table of tables.values()) {
@@ -138,11 +139,11 @@ export async function loadPermissions(
     for (const policy of config.policies) {
       const permissions = permissionByScope.get(policy);
       if (!permissions) continue;
-      if (permissions.table !== config.name)
+      if (permissions.table !== undefined && permissions.table !== config.name)
         throw Error(
           `Permissions for ${permissions.table} attached to ${config.name}`,
         );
-      register(permissions);
+      register(config.name, permissions);
     }
   }
   for (const file of await findModuleFiles(patterns, cwd)) {
@@ -150,13 +151,17 @@ export async function loadPermissions(
       permissions?: Permissions;
     };
     if (!permissions) throw Error("Missing permissions export in " + file);
-    register(permissions);
+    if (!permissions.table) {
+      if ([...definitions.values()].includes(permissions)) continue;
+      throw Error("Missing table for standalone permissions in " + file);
+    }
+    register(permissions.table, permissions);
   }
   if (!definitions.size) return;
-  const providers = Array.from(definitions.values(), (permissions) => {
-    const table = tables.get(schema + "." + permissions.table);
-    if (!table) throw Error("Unknown permission table " + permissions.table);
-    return permissions.viewer(getTableColumns(table));
+  const providers = Array.from(definitions, ([name, permissions]) => {
+    const table = tables.get(schema + "." + name);
+    if (!table) throw Error("Unknown permission table " + name);
+    return permissions.viewer(getTableColumns(table), name);
   });
   return (fragment, column) => {
     const result: ReturnType<ViewerPermissions> = {};

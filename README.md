@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.24.0/felix-sdk-0.24.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.25.0/felix-sdk-0.25.0.tgz
 npx felix --help
 ```
 
@@ -73,7 +73,9 @@ export default defineConfig({
 
 ## テーブルと同じファイルで権限を定義する
 
-`db.schema` に含まれるファイルに `definePermissions` を書きます。`rules` は `sql` と `user` を受け取ります。対象行の列は `customers.owner` のように Drizzle のテーブルから直接参照できます。SDK はテーブルの初期化後に `rules` を評価するので、同じファイル内で後から定義するテーブルも参照できます。
+`db.schema` に含まれるファイルに `definePermissions` を書きます。SDK はポリシーを付けた Drizzle テーブルから物理テーブル名を取得するため、`definePermissions` の `table` は省略できます。
+
+`rules` は `sql` と `user` を受け取ります。対象行の列は `customers.owner` のように Drizzle のテーブルから直接参照できます。SDK はテーブルの初期化後に `rules` を評価するので、同じファイル内で後から定義するテーブルも参照できます。
 
 ```ts
 import { definePermissions } from "@felix/sdk";
@@ -81,7 +83,6 @@ import { text, uuid } from "drizzle-orm/pg-core";
 import { db } from "../../../felix.config.ts";
 
 const permissions = definePermissions({
-  table: "customers",
   rules({ sql, user }) {
     const own = sql`${customers.owner} = ${user.id}`;
     return {
@@ -101,8 +102,8 @@ export const customers = db.table(
 - 権限だけを追加する場合は、上の例のように `permissions.policies` をコールバックとして渡します。インデックスや制約と併用する場合は、追加設定の配列に `...permissions.policies()` を含めます。
 - Drizzle Kit はこの設定から RLS の移行 SQL を作ります。条件を変更したら `felix generate` で差分を確認し、`felix migrate` で適用します。
 - API 起動時とスキーマ出力時に SDK がテーブルに付いた権限を検出します。例では `graphql.expose` に含めた `customers` に `viewerCanDelete` が追加されます。`update` からは `viewerCanUpdate`、`update.actions.Approve` からは `viewerCanApprove` が生成されます。
-- `table` は物理テーブル名に合わせます。同じテーブルに異なる定義を複数付けるとエラーになります。通常の `pgPolicy` も併用できます。
-- 従来の `graphql.permissions` による別ファイル指定も使えます。テーブル側に権限を設定済みなら、定義を移してパス指定を削除できます。移動だけなら DB の変更はありません。
+- `table` を明示した場合は、Drizzle の物理テーブル名と一致するか確認します。名前の不一致や、同じテーブルに別々の権限定義を付けた場合はエラーになります。通常の `pgPolicy` も併用できます。
+- テーブルにポリシーを付けずに `graphql.permissions` から権限定義だけを読み込む場合は、`table` に対象の物理テーブル名を指定してください。
 
 ### 権限ルールから別のテーブルを参照する
 
@@ -115,7 +116,6 @@ import { db } from "../../../felix.config.ts";
 import { customers } from "./customers.ts";
 
 const permissions = definePermissions({
-  table: "invoices",
   rules: ({ sql }) => ({
     scope: {
       name: "own_invoices",
