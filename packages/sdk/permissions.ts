@@ -14,7 +14,6 @@ import { findModuleFiles } from "./moduleDiscovery.js";
 
 type Context<T> = {
   sql: PermissionSql<T>;
-  record: Record<string, T>;
   user: { id: T; role: T };
 };
 type Rules<T> = {
@@ -31,26 +30,9 @@ type Rules<T> = {
 type Definition = { table: string; rules: <T>(ctx: Context<T>) => Rules<T> };
 type Columns = Record<string, PgColumn>;
 
-function evaluate<T>(
-  definition: Definition,
-  columns: Columns,
-  fragment: Context<T>["sql"],
-  column: (col: PgColumn) => T,
-) {
+function evaluate<T>(definition: Definition, fragment: PermissionSql<T>) {
   const rules = definition.rules<T>({
     sql: fragment,
-    record: new Proxy<Record<string, T>>(
-      {},
-      {
-        get(_, key: string) {
-          if (!Object.hasOwn(columns, key))
-            throw Error(
-              "Unknown permission column " + definition.table + "." + key,
-            );
-          return column(columns[key]);
-        },
-      },
-    ),
     user: {
       id: fragment`current_setting('app.owner', true)`,
       role: fragment`current_setting('app.user_role', true)`,
@@ -80,8 +62,8 @@ const permissionByScope = new WeakMap<PgPolicy, Permissions>();
 export function definePermissions(definition: Definition) {
   const permissions = {
     table: definition.table,
-    policies(columns: Columns) {
-      const rules = evaluate<SQL>(definition, columns, sql, (c) => sql`${c}`);
+    policies() {
+      const rules = evaluate<SQL>(definition, sql);
       const { scope, insert, update } = rules;
       const scopePolicy = pgPolicy(scope.name, {
         for: "all",
@@ -128,7 +110,7 @@ export function definePermissions(definition: Definition) {
           );
           return fragment(strings, ...parts);
         };
-        const { viewer } = evaluate(definition, columns, bindRow, column);
+        const { viewer } = evaluate(definition, bindRow);
         return { [definition.table]: viewer };
       };
     },

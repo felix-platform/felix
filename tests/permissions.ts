@@ -34,14 +34,16 @@ function load(...tables: PgTable[]) {
 const plain = crm.table("plain", { id: integer() }, () => [
   pgPolicy("regular"),
 ]);
-const privateTable = other.table("items", { id: integer() }, (t) =>
-  access("items").policies(t),
+const privateTable = other.table(
+  "items",
+  { id: integer() },
+  access("items").policies,
 );
 assert.equal(await load(plain, privateTable), undefined);
 const rule = access("items");
-const items = crm.table("items", { id: integer() }, (t) => [
+const items = crm.table("items", { id: integer() }, () => [
   pgPolicy("native"),
-  ...rule.policies(t),
+  ...rule.policies(),
 ]);
 assert.deepEqual(
   getTableConfig(items).policies.map((p) => p.name),
@@ -49,11 +51,11 @@ assert.deepEqual(
 );
 assert.ok(await load(plain, items, privateTable));
 assert.ok(await load(items));
-const wrong = crm.table("wrong", { id: integer() }, (t) => rule.policies(t));
+const wrong = crm.table("wrong", { id: integer() }, rule.policies);
 await assert.rejects(load(wrong), /Permissions for items attached to wrong/);
-const duplicate = crm.table("items", { id: integer() }, (t) => [
-  ...rule.policies(t),
-  ...access("items").policies(t),
+const duplicate = crm.table("items", { id: integer() }, () => [
+  ...rule.policies(),
+  ...access("items").policies(),
 ]);
 await assert.rejects(load(duplicate), /Duplicate permissions for items/);
 
@@ -63,11 +65,13 @@ const customers = other.table('Customer."Group"', {
 const fallback = pgTable("fallback", { id: integer("owner_id") });
 const invoiceAccess = definePermissions({
   table: "invoices",
-  rules({ sql, record }) {
+  rules(ctx) {
+    assert.deepEqual(Object.keys(ctx).sort(), ["sql", "user"]);
+    const { sql } = ctx;
     return {
       scope: {
         name: "customer_access",
-        using: sql`exists (select 1 from ${customers} join ${fallback} on ${fallback.id} = ${customers.id} where ${customers.id} = ${record.customerId})`,
+        using: sql`exists (select 1 from ${customers} join ${fallback} on ${fallback.id} = ${customers.id} where ${customers.id} = ${invoices.customerId})`,
       },
     };
   },
@@ -75,7 +79,7 @@ const invoiceAccess = definePermissions({
 const invoices = crm.table(
   "invoices",
   { customerId: integer("customer_id") },
-  (t) => invoiceAccess.policies(t),
+  invoiceAccess.policies,
 );
 const [scope] = getTableConfig(invoices).policies;
 assert.ok(scope.using);

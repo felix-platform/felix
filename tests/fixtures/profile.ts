@@ -21,8 +21,8 @@ export const members = db.table("members", {
 
 const projectAccess = definePermissions({
   table: "projects",
-  rules({ record, user, sql }) {
-    const own = sql`${record.owner} = ${user.id}`;
+  rules({ sql, user }) {
+    const own = sql`${projects.owner} = ${user.id}`;
     return {
       scope: { name: "own", using: own },
       update: {
@@ -46,5 +46,5 @@ export const projects = db.table(
       .notNull()
       .references(() => members.id),
   },
-  (columns) => projectAccess.policies(columns),
+  projectAccess.policies,
 );

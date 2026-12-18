@@ -7,7 +7,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.23.0/felix-sdk-0.23.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.24.0/felix-sdk-0.24.0.tgz
 npx felix --help
 ```
 
@@ -73,7 +73,7 @@ export default defineConfig({
 
 ## テーブルと同じファイルで権限を定義する
 
-`db.schema` に含まれるファイルに `definePermissions` を書き、Drizzle テーブルの追加設定に `...permissions.policies(t)` を渡します。テーブルを export すれば、権限変数はファイル内で好きな名前を付けられます。
+`db.schema` に含まれるファイルに `definePermissions` を書きます。`rules` は `sql` と `user` を受け取ります。対象行の列は `customers.owner` のように Drizzle のテーブルから直接参照できます。SDK はテーブルの初期化後に `rules` を評価するので、同じファイル内で後から定義するテーブルも参照できます。
 
 ```ts
 import { definePermissions } from "@felix/sdk";
@@ -82,8 +82,8 @@ import { db } from "../../../felix.config.ts";
 
 const permissions = definePermissions({
   table: "customers",
-  rules({ sql, record, user }) {
-    const own = sql`${record.owner} = ${user.id}`;
+  rules({ sql, user }) {
+    const own = sql`${customers.owner} = ${user.id}`;
     return {
       scope: { name: "own_customers", using: own },
       delete: { name: "delete_own", using: own },
@@ -94,14 +94,15 @@ const permissions = definePermissions({
 export const customers = db.table(
   "customers",
   { id: uuid().primaryKey(), owner: text().notNull() },
-  (t) => [...permissions.policies(t)],
+  permissions.policies,
 );
 ```
 
+- 権限だけを追加する場合は、上の例のように `permissions.policies` をコールバックとして渡します。インデックスや制約と併用する場合は、追加設定の配列に `...permissions.policies()` を含めます。
 - Drizzle Kit はこの設定から RLS の移行 SQL を作ります。条件を変更したら `felix generate` で差分を確認し、`felix migrate` で適用します。
 - API 起動時とスキーマ出力時に SDK がテーブルに付いた権限を検出します。例では `graphql.expose` に含めた `customers` に `viewerCanDelete` が追加されます。`update` からは `viewerCanUpdate`、`update.actions.Approve` からは `viewerCanApprove` が生成されます。
 - `table` は物理テーブル名に合わせます。同じテーブルに異なる定義を複数付けるとエラーになります。通常の `pgPolicy` も併用できます。
-- 従来の `graphql.permissions` による別ファイル指定も使えます。テーブル側ですでに `...permissions.policies(t)` を適用していれば、定義を移してパス指定を削除できます。移動だけなら DB の変更はありません。
+- 従来の `graphql.permissions` による別ファイル指定も使えます。テーブル側に権限を設定済みなら、定義を移してパス指定を削除できます。移動だけなら DB の変更はありません。
 
 ### 権限ルールから別のテーブルを参照する
 
@@ -109,20 +110,31 @@ export const customers = db.table(
 
 ```ts
 import { definePermissions } from "@felix/sdk";
+import { uuid } from "drizzle-orm/pg-core";
+import { db } from "../../../felix.config.ts";
 import { customers } from "./customers.ts";
 
 const permissions = definePermissions({
   table: "invoices",
-  rules: ({ sql, record }) => ({
+  rules: ({ sql }) => ({
     scope: {
       name: "own_invoices",
-      using: sql`exists (select 1 from ${customers} where ${customers.id} = ${record.customerId})`,
+      using: sql`exists (select 1 from ${customers} where ${customers.id} = ${invoices.customerId})`,
     },
   }),
 });
+
+export const invoices = db.table(
+  "invoices",
+  {
+    id: uuid().primaryKey(),
+    customerId: uuid("customer_id").notNull().references(() => customers.id),
+  },
+  permissions.policies,
+);
 ```
 
-`${customers}` は `"crm"."customers"`、`${customers.id}` は `"crm"."customers"."id"` に展開されます。物理列名は Drizzle の定義から取得します。対象行の列は `${record.customerId}` と書けます。RLS と `viewerCan...` の条件で同じ書き方を使えます。参照先には実行ロールの SELECT 権限が必要で、参照先の RLS も適用されます。既存の SQL を置き換えたら、`felix generate` で引用符の変更を含むポリシー差分を確認してください。
+RLS では `${customers.id}` が `"crm"."customers"."id"` に、`${invoices.customerId}` が `"crm"."invoices"."customer_id"` に展開されます。`viewerCan...` の条件では、対象行の列に GraphQL のクエリが使うテーブルの別名が付きます。参照先には実行ロールの SELECT 権限が必要で、参照先の RLS も適用されます。既存の SQL を置き換えたら、`felix generate` でポリシー差分を確認してください。
 
 ## Drizzle の列から GraphQL の型を取得する
 

@@ -44,8 +44,8 @@ const reviewers = pgSchema(schema).table("Approval.Users", {
 });
 const invoiceAccess = definePermissions({
   table: "invoices",
-  rules({ sql, record, user }) {
-    const own = sql`${record.owner} = ${user.id}`;
+  rules({ sql, user }) {
+    const own = sql`${invoices.owner} = ${user.id}`;
     const reviewer = sql`exists (select 1 from ${reviewers} where ${reviewers.owner} = ${invoices.owner})`;
     return {
       scope: { name: "own", using: own },
