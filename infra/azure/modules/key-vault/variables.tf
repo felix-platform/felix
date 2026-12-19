@@ -33,6 +33,10 @@ variable "database_urls" {
   sensitive = true
 }
 
+variable "database_ca" {
+  type = string
+}
+
 variable "purge_protection_enabled" {
   type = bool
 }

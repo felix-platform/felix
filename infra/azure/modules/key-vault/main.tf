@@ -37,6 +37,14 @@ resource "azurerm_key_vault_secret" "database" {
   depends_on   = [azurerm_role_assignment.provisioner]
 }
 
+resource "azurerm_key_vault_secret" "ca" {
+  for_each     = azurerm_key_vault.secrets
+  name         = "database-ca"
+  key_vault_id = each.value.id
+  value        = var.database_ca
+  depends_on   = [azurerm_role_assignment.provisioner]
+}
+
 resource "azurerm_role_assignment" "vault" {
   for_each             = { api = "app", migrate = "migrate" }
   scope                = azurerm_key_vault.secrets[each.value].id
@@ -50,5 +58,13 @@ resource "azurerm_role_assignment" "database" {
   scope                = azurerm_key_vault_secret.database["app"].resource_versionless_id
   role_definition_name = "Key Vault Secrets User"
   principal_id         = var.principal_ids[each.key]
+  principal_type       = "ServicePrincipal"
+}
+
+resource "azurerm_role_assignment" "worker_ca" {
+  count                = contains(keys(var.principal_ids), "worker") ? 1 : 0
+  scope                = azurerm_key_vault_secret.ca["app"].resource_versionless_id
+  role_definition_name = "Key Vault Secrets User"
+  principal_id         = var.principal_ids["worker"]
   principal_type       = "ServicePrincipal"
 }

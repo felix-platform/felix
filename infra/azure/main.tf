@@ -68,11 +68,13 @@ module "postgresql" {
   resource_group        = azurerm_resource_group.app
   name                  = "pg-${local.prefix}-${random_id.suffix.hex}"
   database_name         = var.name
-  sku                   = var.postgres_sku
+  vm_size               = var.postgres_vm_size
+  disk_size_gb          = var.postgres_disk_size_gb
   backup_retention_days = local.production ? 35 : 7
   virtual_network_id    = module.network.virtual_network_id
   subnet_id             = module.network.database_subnet_id
-  private_dns_zone_name = "${local.prefix}.private.postgres.database.azure.com"
+  apps_subnet_cidr      = module.network.apps_subnet_cidr
+  private_dns_zone_name = "${local.prefix}.felix.internal"
 }
 
 module "key_vault" {
@@ -87,6 +89,7 @@ module "key_vault" {
   provisioner_id             = data.azurerm_client_config.current.object_id
   principal_ids              = local.principal_ids
   database_urls              = module.postgresql.database_urls
+  database_ca                = module.postgresql.database_ca
   purge_protection_enabled   = local.production
   soft_delete_retention_days = local.production ? 90 : 7
 }
