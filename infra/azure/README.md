@@ -1,4 +1,4 @@
-# Azure 向け Terraform モジュール
+# Azure 向け Terraform モジュールと共通デプロイ
 
 顧客の Azure サブスクリプションに Felix アプリを配置する。Terraform 1.11 以上を使い、呼び出し側で AzureRM 4.x のプロバイダーと state の保存先を設定する。実行例は [felix-sample-app](https://github.com/felix-platform/felix-sample-app) を参照。
 
@@ -38,11 +38,45 @@ output "deployment" {
 }
 ```
 
-`<commit>` は基盤、移行ジョブ、アプリの3か所で同じコミットに固定する。`environment` は `staging` または `production`。環境別にネットワーク帯域とサブスクリプションを選択する。リソース名には環境名を付ける。DB バックアップは staging で7日、production で35日保持する。DB とファイル共有には誤削除防止を設定している。サイジング、冗長化、復旧方針、監視通知は運用要件に合わせて設計する。
+`<commit>` は基盤、移行ジョブ、アプリ、ワークフローで同じコミットに固定する。`environment` は `staging` または `production`。環境別にネットワーク帯域とサブスクリプションを選択する。リソース名には環境名を付ける。DB バックアップは staging で7日、production で35日保持する。DB とファイル共有には誤削除防止を設定している。サイジング、冗長化、復旧方針、監視通知は運用要件に合わせて設計する。
 
 リージョンの既定値は `japaneast`、PostgreSQL の既定の SKU は `B_Standard_B1ms`。IdP に登録するコールバック URL は `${module.azure.deployment.origin}/auth/callback` を使う。
 
 Worker は既定で有効。Worker を使わないアプリでは、初回構築時に基盤の `module "azure"` で `worker_enabled = false` を指定する。Worker 専用のマネージド ID、ACR と Key Vault の権限、Azure Files 用のストレージは作成されない。アプリ側は `deployment.worker_enabled` を参照する。既存のファイル共有には削除保護があるため、この設定は稼働中の Worker の一時停止には使わない。
+
+## GitHub Actions から公開する
+
+呼び出し元の `main` から [azure.yml](../../.github/workflows/azure.yml) を呼ぶ。`application` は基盤の `name` と一致させる。`target` が `staging` なら staging だけに公開する。`production` なら staging の成功後、同じ実行で得た2つのイメージをダイジェスト指定で本番へコピーする。
+
+```yaml
+name: Deploy to Azure
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        required: true
+        default: staging
+        options: [staging, production]
+
+permissions: {}
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
+    uses: felix-platform/felix/.github/workflows/azure.yml@<commit>
+    with:
+      application: crm
+      target: ${{ inputs.target }}
+```
+
+- 呼び出し元に `web` と `backend` ターゲットのあるルートの `Dockerfile`、`infra/azure/migration` と `infra/azure/apps` の Terraform 設定とロックファイルを用意する。移行ジョブは `job_name`、アプリは `origin` を出力する。基盤は別途適用するため、専用リポジトリで管理することもできる。
+- 呼び出し元の GitHub Environments に `staging` と `production` を作り、デプロイ元を `main` に制限する。本番に承認者を設定する。環境ごとに Azure OIDC を設定し、変数 `AZURE_CLIENT_ID`、`AZURE_TENANT_ID`、`AZURE_SUBSCRIPTION_ID`、`TF_STATE_STORAGE`、`AZURE_DEPLOYMENT`（基盤の `deployment` 出力の JSON）を用意する。本番だけ `STAGING_REGISTRY_ID` も必要。
+- [環境別のワークフロー](../../.github/workflows/azure-release.yml) は [GitHub.com の job コンテキスト](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context) を使い、ワークフローと同じコミットの[スクリプト](scripts)を取得する。ビルドと Terraform は呼び出し元の作業ディレクトリで実行する。
+- [公開処理](scripts/release.sh) は `felix-release-<環境名>` コンテナ内の `<アプリ名>/<環境名>/migration.tfstate` と `apps.tfstate` を使う。削除や置換を含む計画では停止する。移行ジョブの成功後にアプリを更新し、指定したイメージでリビジョンが稼働していることを確認する。
 
 ## イメージと権限の契約
 
