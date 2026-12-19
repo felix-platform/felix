@@ -8,8 +8,10 @@ set -euo pipefail
 [[ "$(az account show --query id -o tsv)" == "$ARM_SUBSCRIPTION_ID" ]]
 
 name="$APP_NAME-$TARGET"
-jq -e --arg name "$name" --arg target "$TARGET" --arg sub "$ARM_SUBSCRIPTION_ID" '
+jq -e --arg name "$name" --arg target "$TARGET" --arg sub "$ARM_SUBSCRIPTION_ID" --arg image "${AUTH_IMAGE:-}" '
   ("/subscriptions/" + $sub + "/resourceGroups/" + .group + "/providers/") as $base |
+  ((.felix_auth // false) == ($image != "")) and
+  (if .felix_auth then .worker_enabled == false else true end) and
   .environment == $target and
   .subscription == $sub and
   .name == $name and

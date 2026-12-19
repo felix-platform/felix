@@ -1,6 +1,7 @@
 variable "deployment" {
   description = "The deployment output from the Azure foundation."
   type = object({
+    felix_auth     = optional(bool, false)
     name           = string
     environment    = string
     group          = string
@@ -24,9 +25,10 @@ variable "backend_digest" {
 }
 
 variable "web_digest" {
-  type = string
+  type    = string
+  default = null
   validation {
-    condition     = can(regex("^sha256:[0-9a-f]{64}$", var.web_digest))
+    condition     = var.web_digest == null || can(regex("^sha256:[0-9a-f]{64}$", var.web_digest))
     error_message = "Use an immutable web image digest."
   }
 }

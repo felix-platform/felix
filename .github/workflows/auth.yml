@@ -1,0 +1,54 @@
+name: Deploy Felix Auth
+on:
+  workflow_call:
+    inputs:
+      application:
+        description: Name of the dedicated Felix Auth foundation
+        type: string
+        required: true
+      cloud:
+        description: aws or azure
+        type: string
+        required: true
+      target:
+        description: staging, or production after a successful staging deployment
+        type: string
+        required: true
+      image:
+        description: Private GHCR image pinned by digest (defaults to v1.0.0)
+        type: string
+        default: ghcr.io/felix-platform/felix-auth@sha256:361b378274b2be387a904cfcc7de4634d91c43ad4132e005f85bae689f315d36
+
+permissions: {}
+
+concurrency:
+  group: felix-auth-${{ inputs.cloud }}-${{ inputs.application }}
+  cancel-in-progress: false
+
+jobs:
+  staging:
+    if: github.ref == 'refs/heads/main' && (inputs.target == 'staging' || inputs.target == 'production')
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    uses: ./.github/workflows/auth-release.yml
+    with:
+      application: ${{ inputs.application }}
+      cloud: ${{ inputs.cloud }}
+      image: ${{ inputs.image }}
+      environment: staging
+
+  production:
+    if: github.ref == 'refs/heads/main' && inputs.target == 'production'
+    needs: staging
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/auth-release.yml
+    with:
+      application: ${{ inputs.application }}
+      cloud: ${{ inputs.cloud }}
+      image: ${{ inputs.image }}
+      environment: production
+      staging_digest: ${{ needs.staging.outputs.digest }}

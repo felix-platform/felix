@@ -1,6 +1,7 @@
 variable "deployment" {
   description = "Non-secret deployment output from the Felix AWS foundation."
   type = object({
+    felix_auth     = optional(bool, false)
     name           = string
     environment    = string
     region         = string

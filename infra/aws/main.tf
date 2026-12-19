@@ -2,10 +2,11 @@ data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
 locals {
-  production = var.environment == "production"
-  name       = "${var.name}-${var.environment}"
-  tags       = merge(var.tags, { application = var.name, environment = var.environment })
-  tasks      = toset(concat(["api", "migrate"], var.worker_enabled ? ["worker"] : []))
+  production     = var.environment == "production"
+  name           = "${var.name}-${var.environment}"
+  tags           = merge(var.tags, { application = var.name, environment = var.environment })
+  worker_enabled = var.worker_enabled && !var.felix_auth
+  tasks          = toset(concat(["api", "migrate"], local.worker_enabled ? ["worker"] : []))
 }
 
 module "network" {
@@ -21,6 +22,7 @@ module "network" {
 module "ingress" {
   source = "./modules/ingress"
 
+  health_path       = var.felix_auth ? "/health" : "/auth/me"
   name              = local.name
   hostname          = var.hostname
   hosted_zone_id    = var.hosted_zone_id
@@ -45,21 +47,33 @@ module "postgresql" {
 module "container_registry" {
   source = "./modules/container-registry"
 
-  name = local.name
-  tags = local.tags
+  web_enabled = !var.felix_auth
+  name        = local.name
+  tags        = local.tags
 }
 
 module "secrets" {
   source = "./modules/secrets"
 
+  felix_auth    = var.felix_auth
+  production    = local.production
   name          = local.name
   database_urls = module.postgresql.database_urls
   tags          = local.tags
 }
 
+resource "aws_vpc_security_group_egress_rule" "auth_smtp" {
+  count             = var.felix_auth && local.production ? 1 : 0
+  security_group_id = module.network.task_security_group_ids.api
+  ip_protocol       = "tcp"
+  from_port         = 465
+  to_port           = 465
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
 module "storage" {
   source = "./modules/storage"
-  count  = var.worker_enabled ? 1 : 0
+  count  = local.worker_enabled ? 1 : 0
 
   name                     = local.name
   vpc_id                   = module.network.vpc_id

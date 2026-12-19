@@ -1,7 +1,22 @@
 locals {
   target  = var.deployment
+  auth    = local.target.felix_auth
   backend = "${local.target.registry}/backend@${var.backend_digest}"
-  api_secrets = {
+  api_environment = local.auth ? {
+    ORIGIN     = local.target.origin
+    DEPLOYMENT = local.target.environment
+  } : { APP_ORIGIN = local.target.origin }
+  auth_secrets = merge({
+    DATABASE_URL       = "database-url"
+    BETTER_AUTH_SECRET = "session-secret"
+    ADMIN_PASSWORD     = "admin-password"
+    }, local.target.environment == "production" ? {
+    SMTP_HOST     = "smtp-host"
+    SMTP_USER     = "smtp-user"
+    SMTP_PASSWORD = "smtp-password"
+    SMTP_FROM     = "smtp-from"
+  } : {})
+  api_secrets = local.auth ? local.auth_secrets : {
     DATABASE_URL      = "database-url"
     IDP_ISSUER        = "idp-issuer"
     IDP_CLIENT_ID     = "idp-client-id"
@@ -16,6 +31,13 @@ resource "azurerm_container_app" "api" {
   container_app_environment_id = local.target.environment_id
   revision_mode                = "Single"
   tags                         = local.target.tags
+
+  lifecycle {
+    precondition {
+      condition     = local.auth ? (!local.target.worker_enabled && var.web_digest == null) : var.web_digest != null
+      error_message = "Felix Auth runs without web or worker containers. Applications require a web digest."
+    }
+  }
 
   identity {
     type         = "UserAssigned"
@@ -50,17 +72,20 @@ resource "azurerm_container_app" "api" {
     min_replicas = local.target.environment == "production" ? 1 : 0
     max_replicas = 3
 
-    container {
-      name   = "web"
-      image  = "${local.target.registry}/web@${var.web_digest}"
-      cpu    = 0.25
-      memory = "0.5Gi"
-      readiness_probe {
-        transport               = "HTTP"
-        port                    = 8080
-        path                    = "/auth/me"
-        interval_seconds        = 5
-        failure_count_threshold = 12
+    dynamic "container" {
+      for_each = local.auth || var.web_digest == null ? [] : [var.web_digest]
+      content {
+        name   = "web"
+        image  = "${local.target.registry}/web@${container.value}"
+        cpu    = 0.25
+        memory = "0.5Gi"
+        readiness_probe {
+          transport               = "HTTP"
+          port                    = 8080
+          path                    = "/auth/me"
+          interval_seconds        = 5
+          failure_count_threshold = 12
+        }
       }
     }
 
@@ -69,9 +94,22 @@ resource "azurerm_container_app" "api" {
       image  = local.backend
       cpu    = 0.75
       memory = "1.5Gi"
-      env {
-        name  = "APP_ORIGIN"
-        value = local.target.origin
+      dynamic "readiness_probe" {
+        for_each = local.auth ? [1] : []
+        content {
+          transport               = "HTTP"
+          port                    = 8080
+          path                    = "/health"
+          interval_seconds        = 5
+          failure_count_threshold = 12
+        }
+      }
+      dynamic "env" {
+        for_each = local.api_environment
+        content {
+          name  = env.key
+          value = env.value
+        }
       }
       dynamic "env" {
         for_each = local.api_secrets

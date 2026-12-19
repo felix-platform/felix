@@ -13,6 +13,8 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 
 アプリのリポジトリから対象クラウドのモジュールを呼び出します。初回は環境ごとに基盤を作り、以後は共通ワークフローで DB 移行とアプリの更新を行います。ステージングと本番は DB、シークレット、Terraform state を分離します。
 
+複数アプリでログインを共有するときは、[Felix Auth の Terraform](infra/auth) で環境ごとに認証サーバーを1つ作成できます。[auth.yml](.github/workflows/auth.yml) が非公開 GHCR の配布済みイメージを使って DB 移行と更新を行います。
+
 ## アプリに導入する
 
 Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。

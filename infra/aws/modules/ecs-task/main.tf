@@ -2,7 +2,12 @@ locals {
   api    = var.workload == "api"
   worker = var.workload == "worker"
   target = var.deployment
+  auth   = local.target.felix_auth
   task   = local.target.tasks[var.workload]
+  api_environment = local.auth ? {
+    ORIGIN     = local.target.origin
+    DEPLOYMENT = local.target.environment
+  } : { APP_ORIGIN = local.target.origin }
   logs = {
     logDriver = "awslogs"
     options = {
@@ -11,18 +16,18 @@ locals {
       awslogs-stream-prefix = "felix"
     }
   }
-  backend = {
+  backend = merge({
     name             = var.workload
     image            = "${local.target.registry}/backend@${var.backend_digest}"
     essential        = true
     logConfiguration = local.logs
     secrets          = [for name, arn in local.task.secrets : { name = name, valueFrom = arn }]
-    command          = var.command
-    environment      = local.api ? [{ name = "APP_ORIGIN", value = local.target.origin }] : []
+    command          = local.auth && var.workload == "migrate" ? ["npm", "run", "db:provision"] : var.command
+    environment      = [for key, value in local.api_environment : { name = key, value = value } if local.api]
     mountPoints      = local.worker ? [{ sourceVolume = "output", containerPath = var.worker_output_path, readOnly = false }] : []
     stopTimeout      = local.worker ? 120 : 30
-  }
-  web = local.api && var.web_digest != null ? [{
+  }, local.api && local.auth ? { portMappings = [{ containerPort = 8080, protocol = "tcp" }] } : {})
+  web = local.api && !local.auth && var.web_digest != null ? [{
     name             = "web"
     image            = "${local.target.registry}/web@${var.web_digest}"
     essential        = true
@@ -61,11 +66,11 @@ resource "aws_ecs_task_definition" "task" {
   lifecycle {
     create_before_destroy = true
     precondition {
-      condition     = !local.api || var.web_digest != null
-      error_message = "An API task must include the web image digest."
+      condition     = local.auth ? (!local.target.worker_enabled && !local.worker && var.web_digest == null && var.command == null) : (!local.api || var.web_digest != null)
+      error_message = "Felix Auth runs alone with its built-in commands. Application API tasks require a web digest."
     }
     precondition {
-      condition     = var.workload != "migrate" || try(length(var.command) > 0, false)
+      condition     = local.auth || var.workload != "migrate" || try(length(var.command) > 0, false)
       error_message = "Supply the migration command."
     }
   }

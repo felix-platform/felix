@@ -11,7 +11,8 @@ output "deployment" {
     tasks          = module.ecs.tasks
     subnets        = module.network.app_subnet_ids
     target_group   = module.ingress.target_group
-    worker_enabled = var.worker_enabled
+    felix_auth     = var.felix_auth
+    worker_enabled = local.worker_enabled
     storage        = one(module.storage[*].mount)
     tags           = local.tags
   }
@@ -23,4 +24,8 @@ output "vpc_id" {
 
 output "idp_secrets" {
   value = module.secrets.idp_secrets
+}
+
+output "smtp_secrets" {
+  value = module.secrets.smtp_secrets
 }
