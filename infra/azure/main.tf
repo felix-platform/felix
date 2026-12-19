@@ -10,7 +10,6 @@ locals {
   unique        = "${var.name}${local.production ? "p" : "s"}${random_id.suffix.hex}"
   tags          = merge(var.tags, { application = var.name, environment = var.environment })
   principal_ids = { for key, identity in azurerm_user_assigned_identity.app : key => identity.principal_id }
-  origin        = "https://${local.prefix}.${azurerm_container_app_environment.app.default_domain}"
 }
 
 resource "azurerm_resource_group" "app" {
@@ -48,7 +47,7 @@ resource "azurerm_container_app_environment" "app" {
 }
 
 resource "azurerm_user_assigned_identity" "app" {
-  for_each            = toset(["api", "worker", "migrate"])
+  for_each            = toset(concat(["api", "migrate"], var.worker_enabled ? ["worker"] : []))
   name                = "${local.prefix}-${each.key}"
   resource_group_name = azurerm_resource_group.app.name
   location            = var.location
@@ -94,6 +93,7 @@ module "key_vault" {
 
 module "storage" {
   source = "./modules/storage"
+  count  = var.worker_enabled ? 1 : 0
 
   resource_group = azurerm_resource_group.app
   name           = "files${local.unique}"

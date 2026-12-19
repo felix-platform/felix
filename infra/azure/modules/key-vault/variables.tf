@@ -22,11 +22,7 @@ variable "provisioner_id" {
 }
 
 variable "principal_ids" {
-  type = object({
-    api     = string
-    worker  = string
-    migrate = string
-  })
+  type = map(string)
 }
 
 variable "database_urls" {

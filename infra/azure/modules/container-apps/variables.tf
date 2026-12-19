@@ -3,8 +3,6 @@ variable "deployment" {
   type = object({
     name           = string
     environment    = string
-    location       = string
-    subscription   = string
     group          = string
     environment_id = string
     registry       = string
@@ -12,6 +10,7 @@ variable "deployment" {
     identities     = map(string)
     tags           = map(string)
     origin         = string
+    worker_enabled = bool
     storage_name   = string
   })
 }
@@ -30,11 +29,6 @@ variable "web_digest" {
     condition     = can(regex("^sha256:[0-9a-f]{64}$", var.web_digest))
     error_message = "Use an immutable web image digest."
   }
-}
-
-variable "worker_enabled" {
-  type    = bool
-  default = true
 }
 
 variable "worker_output_path" {

@@ -85,7 +85,7 @@ resource "azurerm_container_app" "api" {
 }
 
 resource "azurerm_container_app" "worker" {
-  count                        = var.worker_enabled ? 1 : 0
+  count                        = local.target.worker_enabled ? 1 : 0
   name                         = "${local.target.name}-worker"
   resource_group_name          = local.target.group
   container_app_environment_id = local.target.environment_id

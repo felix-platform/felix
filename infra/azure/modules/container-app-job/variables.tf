@@ -2,9 +2,7 @@ variable "deployment" {
   description = "The deployment output from the Azure foundation."
   type = object({
     name           = string
-    environment    = string
     location       = string
-    subscription   = string
     group          = string
     environment_id = string
     registry       = string

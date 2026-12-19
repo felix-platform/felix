@@ -46,7 +46,7 @@ resource "azurerm_role_assignment" "vault" {
 }
 
 resource "azurerm_role_assignment" "database" {
-  for_each             = toset(["worker", "migrate"])
+  for_each             = setintersection(toset(["migrate", "worker"]), toset(keys(var.principal_ids)))
   scope                = azurerm_key_vault_secret.database["app"].resource_versionless_id
   role_definition_name = "Key Vault Secrets User"
   principal_id         = var.principal_ids[each.key]
