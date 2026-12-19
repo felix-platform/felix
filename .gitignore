@@ -10,4 +10,4 @@ dist/
 *.tfvars.json
 *.backend.hcl
 crash.log
-infra/azure/**/.terraform.lock.hcl
+infra/**/.terraform.lock.hcl

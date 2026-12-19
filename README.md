@@ -2,7 +2,16 @@
 
 PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客管理サンプル](https://github.com/felix-platform/felix-sample-app) で、顧客と請求書の定義から GraphQL API を起動する例を確認できます。
 
-Azure で動かす場合は [Terraform 共通モジュールと再利用可能なワークフロー](infra/azure) を使います。Web、API、Worker、移行ジョブは Azure Container Apps、DB は Azure Database for PostgreSQL Flexible Server（PostgreSQL 17）を使います。ステージングと本番で基盤、DB、シークレット、リリース用の state を分離します。
+## クラウドへのデプロイ
+
+アプリは Web・API・Worker・DB 移行ジョブをコンテナで動かし、PostgreSQL 17 はクラウドのマネージドサービスを使います。
+
+| 共通 Terraform モジュール | アプリ | データベース | 公開ワークフロー |
+| --- | --- | --- | --- |
+| [Azure](infra/azure) | Azure Container Apps | Azure Database for PostgreSQL Flexible Server | [azure.yml](.github/workflows/azure.yml) |
+| [AWS](infra/aws) | Amazon ECS on Fargate | Amazon RDS for PostgreSQL | [aws.yml](.github/workflows/aws.yml) |
+
+アプリのリポジトリから対象クラウドのモジュールを呼び出します。初回は環境ごとに基盤を作り、以後は共通ワークフローで DB 移行とアプリの更新を行います。ステージングと本番は DB、シークレット、Terraform state を分離します。
 
 ## アプリに導入する
 

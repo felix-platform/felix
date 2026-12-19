@@ -1,0 +1,42 @@
+name: Deploy Felix to AWS
+on:
+  workflow_call:
+    inputs:
+      application:
+        description: Application name from the AWS foundation module
+        type: string
+        required: true
+      target:
+        description: Deploy staging only or promote the same images to production
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: felix-aws-${{ inputs.application }}
+  cancel-in-progress: false
+
+jobs:
+  staging:
+    if: github.ref == 'refs/heads/main' && (inputs.target == 'staging' || inputs.target == 'production')
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/aws-release.yml
+    with:
+      application: ${{ inputs.application }}
+      environment: staging
+
+  production:
+    if: inputs.target == 'production' && github.ref == 'refs/heads/main'
+    needs: staging
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/aws-release.yml
+    with:
+      application: ${{ inputs.application }}
+      environment: production
+      backend: ${{ needs.staging.outputs.backend }}
+      web: ${{ needs.staging.outputs.web }}
