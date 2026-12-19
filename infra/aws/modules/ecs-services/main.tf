@@ -34,7 +34,7 @@ resource "aws_ecs_service" "app" {
     for_each = each.key == "api" ? [local.target.target_group] : []
     content {
       target_group_arn = load_balancer.value
-      container_name   = "web"
+      container_name   = local.target.felix_auth ? "api" : "web"
       container_port   = 8080
     }
   }

@@ -2,9 +2,16 @@
 set -euo pipefail
 
 : "${TF_VAR_deployment:?Set AZURE_DEPLOYMENT for this environment}"
-: "${TF_VAR_backend_digest:?Missing backend digest}" "${TF_VAR_web_digest:?Missing web digest}"
+: "${TF_VAR_backend_digest:?Missing backend digest}"
 [[ "$TARGET" == staging || "$TARGET" == production ]]
 dir=infra/azure
+if [[ -n "${AUTH_IMAGE:-}" ]]; then
+  [[ "$AUTH_IMAGE" == "ghcr.io/felix-platform/felix-auth@$TF_VAR_backend_digest" ]] ||
+    { echo "Release digest differs from Felix Auth image" >&2; exit 1; }
+  dir=infra/auth/azure
+else
+  : "${TF_VAR_web_digest:?Missing web digest}"
+fi
 group=$(jq -er .group <<< "$TF_VAR_deployment")
 name="$APP_NAME-$TARGET"
 [[ "$group" == "rg-$name" ]]
@@ -46,11 +53,12 @@ wait_for_revision() {
   local app=$1 revision
   for _ in {1..36}; do
     if revision=$(az containerapp show -n "$app" -g "$group" -o json |
-      jq -er --arg backend "$registry/backend@$TF_VAR_backend_digest" --arg web "$registry/web@$TF_VAR_web_digest" '
+      jq -er --arg backend "$registry/backend@$TF_VAR_backend_digest" --arg web "$registry/web@${TF_VAR_web_digest:-}" --arg auth "${AUTH_IMAGE:-}" '
         .properties |
         select(.latestReadyRevisionName and .latestReadyRevisionName == .latestRevisionName) |
         (.template.containers | map({key:.name,value:.image}) | from_entries) as $images |
-        select(if ($images | has("worker")) then $images.worker == $backend
+        select(if $auth != "" then $images == {api: $backend}
+               elif ($images | has("worker")) then $images.worker == $backend
                else $images.api == $backend and $images.web == $web end) |
         .latestReadyRevisionName'); then
       if [[ "$app" != *-worker ]] || az containerapp revision show -n "$app" -g "$group" --revision "$revision" -o json |

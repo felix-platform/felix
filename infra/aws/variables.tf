@@ -41,6 +41,13 @@ variable "postgres_instance_class" {
   default = "db.t4g.micro"
 }
 
+variable "felix_auth" {
+  description = "Create a dedicated Felix Auth deployment with no application worker or web sidecar."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "worker_enabled" {
   type     = bool
   default  = true

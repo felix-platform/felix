@@ -1,3 +1,8 @@
+variable "felix_auth" {
+  type    = bool
+  default = false
+}
+
 variable "resource_group" {
   type = object({
     name     = string

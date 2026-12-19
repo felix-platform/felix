@@ -8,7 +8,9 @@ set -euo pipefail
 account=$(aws sts get-caller-identity --query Account --output text)
 name="$APP_NAME-$TARGET"
 
-jq -e --arg name "$name" --arg target "$TARGET" --arg acct "$account" --arg region "$AWS_REGION" '
+jq -e --arg name "$name" --arg target "$TARGET" --arg acct "$account" --arg region "$AWS_REGION" --arg image "${AUTH_IMAGE:-}" '
+  ((.felix_auth // false) == ($image != "")) and
+  (if .felix_auth then .worker_enabled == false else true end) and
   .environment == $target and .account == $acct and .region == $region and
   .name == $name and .cluster == $name and
   .registry == ($acct + ".dkr.ecr." + $region + ".amazonaws.com/" + $name) and
@@ -27,5 +29,7 @@ jq -e --arg name "$name" --arg target "$TARGET" --arg acct "$account" --arg regi
 
 aws ecs describe-clusters --clusters "$name" |
   jq -e --arg name "$name" '(.clusters | length == 1) and .clusters[0].clusterName == $name and .clusters[0].status == "ACTIVE"' >/dev/null
-aws ecr describe-repositories --repository-names "$name/backend" "$name/web" |
-  jq -e '(.repositories | length == 2) and all(.repositories[]; .imageTagMutability == "IMMUTABLE")' >/dev/null
+repositories=("$name/backend")
+if [[ -z "${AUTH_IMAGE:-}" ]]; then repositories+=("$name/web"); fi
+aws ecr describe-repositories --repository-names "${repositories[@]}" |
+  jq -e --argjson n "${#repositories[@]}" '(.repositories | length == $n) and all(.repositories[]; .imageTagMutability == "IMMUTABLE")' >/dev/null

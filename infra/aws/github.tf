@@ -21,6 +21,7 @@ module "github_actions" {
   count  = var.github == null ? 0 : 1
 
   name            = var.name
+  felix_auth      = var.felix_auth
   environment     = var.environment
   repository      = var.github.repository
   bucket          = var.github.release_bucket

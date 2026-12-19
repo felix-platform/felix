@@ -1,5 +1,7 @@
 # Azure 向け Terraform モジュールと共通デプロイ
 
+共通の認証サーバーには [Felix Auth 専用の構築手順](../auth) と [Azure 用の実行設定](../auth/azure) を使う。以下は通常のアプリ向けの手順。
+
 顧客の Azure サブスクリプションに Felix アプリを配置する。Terraform 1.11 以上を使い、呼び出し側で AzureRM 4.x のプロバイダーと state の保存先を設定する。実行例は [felix-sample-app](https://github.com/felix-platform/felix-sample-app) を参照。
 
 ## モジュール構成
