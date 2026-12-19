@@ -29,18 +29,9 @@ variable "vnet_cidr" {
   }
 }
 
-variable "postgres_vm_size" {
+variable "postgres_sku" {
   type    = string
-  default = "Standard_B2s"
-}
-
-variable "postgres_disk_size_gb" {
-  type    = number
-  default = 32
-  validation {
-    condition     = var.postgres_disk_size_gb >= 32 && var.postgres_disk_size_gb == floor(var.postgres_disk_size_gb)
-    error_message = "Allocate at least 32 GiB in whole GiB."
-  }
+  default = "B_Standard_B1ms"
 }
 
 variable "worker_enabled" {

@@ -36,12 +36,6 @@ resource "azurerm_container_app" "api" {
     }
   }
 
-  secret {
-    name                = "database-ca"
-    key_vault_secret_id = "${local.target.vault_uri}secrets/database-ca"
-    identity            = local.target.identities.api
-  }
-
   ingress {
     external_enabled           = true
     allow_insecure_connections = false
@@ -55,11 +49,6 @@ resource "azurerm_container_app" "api" {
   template {
     min_replicas = local.target.environment == "production" ? 1 : 0
     max_replicas = 3
-
-    volume {
-      name         = "secrets"
-      storage_type = "Secret"
-    }
 
     container {
       name   = "web"
@@ -80,10 +69,6 @@ resource "azurerm_container_app" "api" {
       image  = local.backend
       cpu    = 0.75
       memory = "1.5Gi"
-      volume_mounts {
-        name = "secrets"
-        path = "/run/felix"
-      }
       env {
         name  = "APP_ORIGIN"
         value = local.target.origin
@@ -123,19 +108,9 @@ resource "azurerm_container_app" "worker" {
     identity            = local.target.identities.worker
   }
 
-  secret {
-    name                = "database-ca"
-    key_vault_secret_id = "${local.target.vault_uri}secrets/database-ca"
-    identity            = local.target.identities.worker
-  }
-
   template {
     min_replicas = 1
     max_replicas = 1
-    volume {
-      name         = "secrets"
-      storage_type = "Secret"
-    }
     volume {
       name          = "output"
       storage_name  = local.target.storage_name
@@ -155,10 +130,6 @@ resource "azurerm_container_app" "worker" {
       volume_mounts {
         name = "output"
         path = var.worker_output_path
-      }
-      volume_mounts {
-        name = "secrets"
-        path = "/run/felix"
       }
     }
   }

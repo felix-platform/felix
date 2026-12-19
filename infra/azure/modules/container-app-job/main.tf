@@ -39,27 +39,13 @@ resource "azurerm_container_app_job" "migration" {
     identity            = local.identity
   }
 
-  secret {
-    name                = "database-ca"
-    key_vault_secret_id = "${local.target.migrator_uri}secrets/database-ca"
-    identity            = local.identity
-  }
-
   template {
-    volume {
-      name         = "secrets"
-      storage_type = "Secret"
-    }
     container {
       name    = "migration"
       image   = "${local.target.registry}/backend@${var.backend_digest}"
       command = var.command
       cpu     = 0.5
       memory  = "1Gi"
-      volume_mounts {
-        name = "secrets"
-        path = "/run/felix"
-      }
       env {
         name        = "DATABASE_URL"
         secret_name = "migration-url"
