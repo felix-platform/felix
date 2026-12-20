@@ -7,36 +7,73 @@ on:
         type: string
         required: true
       target:
-        description: Deploy staging only or promote the same images to production
+        description: Use staging for main and production for release
         type: string
         required: true
 
 permissions: {}
 
 concurrency:
-  group: felix-azure-${{ inputs.application }}
+  group: felix-azure-${{ inputs.application }}-${{ inputs.target }}
   cancel-in-progress: false
 
 jobs:
-  staging:
-    if: github.ref == 'refs/heads/main' && (inputs.target == 'staging' || inputs.target == 'production')
+  release:
+    if: >-
+      github.event_name == 'push' && !github.event.deleted &&
+      ((github.ref == 'refs/heads/main' && inputs.target == 'staging') ||
+       (github.ref == 'refs/heads/release' && inputs.target == 'production'))
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/azure-release.yml
-    with:
-      application: ${{ inputs.application }}
-      environment: staging
-
-  production:
-    if: inputs.target == 'production' && github.ref == 'refs/heads/main'
-    needs: staging
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/azure-release.yml
-    with:
-      application: ${{ inputs.application }}
-      environment: production
-      backend: ${{ needs.staging.outputs.backend }}
-      web: ${{ needs.staging.outputs.web }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: ${{ inputs.target }}
+    defaults:
+      run:
+        working-directory: app
+    env:
+      APP_NAME: ${{ inputs.application }}
+      TARGET: ${{ inputs.target }}
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      ARM_USE_OIDC: "true"
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      TF_STATE_STORAGE: ${{ vars.TF_STATE_STORAGE }}
+      TF_VAR_deployment: ${{ vars.AZURE_DEPLOYMENT }}
+      TF_VAR_felix_idp_client_id: ${{ vars.FELIX_IDP_CLIENT_ID }}
+    steps:
+      - name: Check out the application
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: app
+          persist-credentials: false
+      - name: Check out the release scripts at the workflow commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: infra/azure/scripts
+          path: felix
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd
+        with:
+          terraform_version: 1.14.6
+          terraform_wrapper: false
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - name: Check deployment target
+        run: bash ../felix/infra/azure/scripts/check-target.sh
+      - name: Build and verify backend and web images
+        id: images
+        run: bash ../felix/infra/azure/scripts/images.sh
+      - name: Migrate and roll out
+        env:
+          TF_VAR_backend_digest: ${{ steps.images.outputs.backend }}
+          TF_VAR_web_digest: ${{ steps.images.outputs.web }}
+        run: bash ../felix/infra/azure/scripts/release.sh

@@ -2,27 +2,35 @@ locals {
   target  = var.deployment
   auth    = local.target.felix_auth
   backend = "${local.target.registry}/backend@${var.backend_digest}"
-  api_environment = local.auth ? {
-    ORIGIN     = local.target.origin
-    DEPLOYMENT = local.target.environment
-  } : { APP_ORIGIN = local.target.origin }
-  auth_secrets = merge({
-    DATABASE_URL       = "database-url"
-    BETTER_AUTH_SECRET = "session-secret"
-    ADMIN_PASSWORD     = "admin-password"
-    }, local.target.environment == "production" ? {
-    SMTP_HOST     = "smtp-host"
-    SMTP_USER     = "smtp-user"
-    SMTP_PASSWORD = "smtp-password"
-    SMTP_FROM     = "smtp-from"
-  } : {})
-  api_secrets = local.auth ? local.auth_secrets : {
-    DATABASE_URL      = "database-url"
-    IDP_ISSUER        = "idp-issuer"
-    IDP_CLIENT_ID     = "idp-client-id"
-    IDP_CLIENT_SECRET = "idp-client-secret"
-    SESSION_SECRET    = "session-secret"
-  }
+  api_environment = merge(
+    local.auth ? { ORIGIN = local.target.origin, DEPLOYMENT = local.target.environment } : { APP_ORIGIN = local.target.origin },
+    local.target.felix_idp_issuer == null ? {} : {
+      FELIX_IDP_ISSUER    = local.target.felix_idp_issuer
+      FELIX_IDP_CLIENT_ID = var.felix_idp_client_id
+    }
+  )
+  auth_secrets = merge(
+    {
+      DATABASE_URL       = "database-url"
+      BETTER_AUTH_SECRET = "session-secret"
+      ADMIN_PASSWORD     = "admin-password"
+    },
+    local.target.environment == "production" ? {
+      SMTP_HOST     = "smtp-host"
+      SMTP_USER     = "smtp-user"
+      SMTP_PASSWORD = "smtp-password"
+      SMTP_FROM     = "smtp-from"
+    } : {}
+  )
+  api_secrets = local.auth ? local.auth_secrets : merge(
+    { DATABASE_URL = "database-url" },
+    local.target.felix_idp_issuer != null ? {} : {
+      IDP_ISSUER        = "idp-issuer"
+      IDP_CLIENT_ID     = "idp-client-id"
+      IDP_CLIENT_SECRET = "idp-client-secret"
+      SESSION_SECRET    = "session-secret"
+    }
+  )
 }
 
 resource "azurerm_container_app" "api" {
@@ -33,6 +41,10 @@ resource "azurerm_container_app" "api" {
   tags                         = local.target.tags
 
   lifecycle {
+    precondition {
+      condition     = local.target.felix_idp_issuer == null || can(regex("^[A-Za-z0-9_-]{8,128}$", var.felix_idp_client_id))
+      error_message = "Provide the public client ID issued in this environment's Felix Auth console."
+    }
     precondition {
       condition     = local.auth ? (!local.target.worker_enabled && var.web_digest == null) : var.web_digest != null
       error_message = "Felix Auth runs without web or worker containers. Applications require a web digest."
@@ -82,7 +94,7 @@ resource "azurerm_container_app" "api" {
         readiness_probe {
           transport               = "HTTP"
           port                    = 8080
-          path                    = "/auth/me"
+          path                    = local.target.felix_idp_issuer == null ? "/auth/me" : "/auth/health"
           interval_seconds        = 5
           failure_count_threshold = 12
         }

@@ -10,7 +10,6 @@ import { migrateDbos } from "./dbos.js";
 import type { WorkerConfig } from "./worker.js";
 import { dirname, resolve } from "node:path";
 import { once } from "node:events";
-import { providers } from "../auth/index.js";
 import { databaseAuth, type AuthConfig } from "./databaseAuth.js";
 import { createEngine, startServer } from "../engine/index.js";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -35,16 +34,15 @@ export function defineConfig(config: Config) {
   const { name, graphql, auth } = config;
   if (typeof name !== "string" || !/^[a-z][a-z0-9_-]*$/.test(name))
     throw Error("Invalid application name");
-  if (!Object.hasOwn(providers, auth?.provider))
-    throw Error(
-      "Unsupported auth.provider: expected " +
-        Object.keys(providers).join(", "),
-    );
+  if (auth?.provider !== "oidc" && auth?.provider !== "felix")
+    throw Error("Unsupported auth.provider: expected oidc or felix");
   if (
     auth.hooks?.beforeLogin !== undefined &&
     typeof auth.hooks.beforeLogin !== "function"
   )
     throw Error("auth.hooks.beforeLogin must be a function");
+  if (auth.provider === "felix" && auth.hooks?.beforeLogin)
+    throw Error("beforeLogin requires the server-side oidc provider");
   const profile = auth.userProfile;
   if (
     typeof profile?.usernameField !== "string" ||
@@ -74,16 +72,21 @@ export function defineConfig(config: Config) {
   )
     throw Error("graphql.expose must be an array of unique table names");
   const connectionString = config.db.dbCredentials.url;
-  if (!connectionString) throw Error("db.dbCredentials.url is required");
+  function requireDatabase() {
+    if (!connectionString) throw Error("db.dbCredentials.url is required");
+  }
+  if (auth.provider !== "felix") requireDatabase();
   const webDir = config.webDir ?? "../web";
   return {
     ...config.db,
     webDir,
     async migrateDbos() {
+      requireDatabase();
       if (!config.worker) return;
       await migrateDbos(connectionString, graphql.dbRole);
     },
     async authTables(cwd: string) {
+      requireDatabase();
       const tables = await loadTables(config.db.schema, cwd);
       return resolveAuthTables(tables, graphql.schema, profile);
     },
@@ -91,6 +94,7 @@ export function defineConfig(config: Config) {
       command: "start" | "worker" | "export-schema",
       configPath: string,
     ) {
+      requireDatabase();
       const cwd = dirname(configPath);
       const tables = await loadTables(config.db.schema, cwd);
       const authTables = resolveAuthTables(tables, graphql.schema, profile);

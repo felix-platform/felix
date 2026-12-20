@@ -7,12 +7,13 @@ module "task" {
   source   = "../ecs-task"
   for_each = local.workloads
 
-  deployment         = local.target
-  workload           = each.key
-  backend_digest     = var.backend_digest
-  web_digest         = each.key == "api" ? var.web_digest : null
-  command            = each.key == "worker" ? ["node", "node_modules/.bin/felix", "worker"] : null
-  worker_output_path = var.worker_output_path
+  deployment          = local.target
+  felix_idp_client_id = each.key == "api" ? var.felix_idp_client_id : null
+  workload            = each.key
+  backend_digest      = var.backend_digest
+  web_digest          = each.key == "api" ? var.web_digest : null
+  command             = each.key == "worker" ? ["node", "node_modules/.bin/felix", "worker"] : null
+  worker_output_path  = var.worker_output_path
 }
 
 resource "aws_ecs_service" "app" {

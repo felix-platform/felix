@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -11,6 +11,7 @@ const createUsage =
   "felix user create --email <email> --role <code> [--name <name>] [--config path]";
 const usage =
   "felix <start|worker|generate|migrate|codegen|export-schema> [--config path] [--name migration]\n" +
+  "felix <dev|build> [--config path]\n" +
   createUsage;
 
 function findUp(dir: string, name: string) {
@@ -23,10 +24,23 @@ function findUp(dir: string, name: string) {
   }
 }
 
-function tool(cwd: string, name: string, args: string[]) {
+function executable(cwd: string, name: string) {
   const path = findUp(cwd, "node_modules/.bin/" + name);
   if (!path) throw Error(name + " is not installed. Run npm ci.");
-  execFileSync(process.execPath, [path, ...args], { cwd, stdio: "inherit" });
+  return path;
+}
+
+function tool(
+  cwd: string,
+  name: string,
+  args: string[],
+  env?: NodeJS.ProcessEnv,
+) {
+  execFileSync(process.execPath, [executable(cwd, name), ...args], {
+    cwd,
+    env,
+    stdio: "inherit",
+  });
 }
 
 async function main() {
@@ -79,6 +93,53 @@ async function main() {
   if (env) process.loadEnvFile(env);
   async function loadConfig(): Promise<ReturnType<typeof defineConfig>> {
     return (await import(pathToFileURL(file).href)).default;
+  }
+  if (command === "dev" || command === "build") {
+    const config = await loadConfig();
+    const webDir = resolve(cwd, config.webDir);
+    const env: NodeJS.ProcessEnv = {};
+    // Do not forward API credentials to the web toolchain.
+    for (const key of [
+      "PATH",
+      "HOME",
+      "USERPROFILE",
+      "TMPDIR",
+      "TEMP",
+      "TMP",
+      "SystemRoot",
+      "LANG",
+      "CI",
+      "API_PORT",
+      "APP_ORIGIN",
+      "VITE_FELIX_IDP_CLIENT_ID",
+      "VITE_FELIX_IDP_ISSUER",
+    ])
+      if (process.env[key]) env[key] = process.env[key];
+    if (command === "build") {
+      tool(webDir, "vite", ["build"], env);
+      return;
+    }
+    const vite = executable(webDir, "vite");
+    const api = await config.run("start", file);
+    if (!api) throw Error("Felix API failed to start");
+    const address = api.address();
+    if (address && typeof address !== "string")
+      env.API_PORT = String(address.port);
+    const web = spawn(process.execPath, [vite], {
+      cwd: webDir,
+      env,
+      stdio: "inherit",
+    });
+    api.once("close", () => web.kill());
+    web.once("error", (error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
+    web.once("close", (code) => {
+      if (code) process.exitCode = code;
+      if (api.listening) api.close();
+    });
+    return;
   }
   if (user) {
     const config = await loadConfig();

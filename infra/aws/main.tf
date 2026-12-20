@@ -22,7 +22,7 @@ module "network" {
 module "ingress" {
   source = "./modules/ingress"
 
-  health_path       = var.felix_auth ? "/health" : "/auth/me"
+  health_path       = var.felix_auth ? "/health" : (var.felix_idp_issuer == null ? "/auth/me" : "/auth/health")
   name              = local.name
   hostname          = var.hostname
   hosted_zone_id    = var.hosted_zone_id
@@ -56,6 +56,7 @@ module "secrets" {
   source = "./modules/secrets"
 
   felix_auth    = var.felix_auth
+  public_client = var.felix_idp_issuer != null
   production    = local.production
   name          = local.name
   database_urls = module.postgresql.database_urls

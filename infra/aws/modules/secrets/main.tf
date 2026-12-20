@@ -8,7 +8,7 @@ resource "random_id" "admin" {
 }
 
 locals {
-  idp  = toset(var.felix_auth ? [] : ["IDP_ISSUER", "IDP_CLIENT_ID", "IDP_CLIENT_SECRET"])
+  idp  = toset(var.felix_auth || var.public_client ? [] : ["IDP_ISSUER", "IDP_CLIENT_ID", "IDP_CLIENT_SECRET"])
   smtp = toset(var.felix_auth && var.production ? ["SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM"] : [])
   generated = merge({
     DATABASE_URL          = var.database_urls.app
@@ -16,7 +16,7 @@ locals {
     }, var.felix_auth ? {
     BETTER_AUTH_SECRET = random_id.session.hex
     ADMIN_PASSWORD     = random_id.admin[0].hex
-  } : { SESSION_SECRET = random_id.session.hex })
+  } : (var.public_client ? {} : { SESSION_SECRET = random_id.session.hex }))
   generated_keys = toset([for key, _ in local.generated : key])
 }
 

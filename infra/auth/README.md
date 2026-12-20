@@ -11,6 +11,17 @@
 
 API、管理画面、ログイン画面は1つのイメージで起動する。Worker、成果物ストレージ、別の Web コンテナは作らない。既存アプリの基盤や state は流用しない。この手順では空の DB を作成する。既存ユーザーの移行や接続アプリの切り替えは含まない。
 
+## 公開クライアントを手動で登録する
+
+「Felix SDK（公開クライアント）」に対応した Felix Auth を使う。従来の `v1.0.0` ではシークレットを使うサーバーアプリのみ作成できる。認証サーバーには、アプリ登録のための鍵や追加インフラは不要。
+
+1. ステージングと本番を分け、それぞれのアプリ基盤に対応する認証サーバーの HTTPS オリジンを `felix_idp_issuer` として指定する。
+2. 同じ環境の Felix Auth に管理者でサインインする。「アプリケーションを作成」で「Felix SDK（公開クライアント）」を選び、アプリ名とアプリ側の `deployment.origin` 末尾に `/` を加えた URL を入力する。
+3. 発行された公開 ID をアプリの GitHub Environment の **Variables** に `FELIX_IDP_CLIENT_ID` として保存する。Azure は `staging`・`production`、AWS は `aws-staging`・`aws-production` を使う。値は環境ごとに発行する。
+4. アプリを配備する。Web はビルド時、API は起動時に同じ公開 ID と発行元を受け取る。ブラウザのログイン先と `client_id` が対象環境と一致し、ログイン後に登録した URL に戻ることを確認する。
+
+配備ジョブは公開 ID の有無と形式を確認する。ID と戻り先の変更は管理者だけが管理画面で行う。
+
 ## 1. 基盤を作成する
 
 Terraform 1.11 以上を使う。対象のクラウドを選び、以下の例を各ディレクトリの `staging.tfvars` に保存して値を置き換える。`production` には別のネットワーク、ホスト名、state を用意する。基盤 state に DB パスワード、初期管理者パスワード、署名用の秘密値が入るため、リリース用の ID からは読み取れない保存先を使う。
@@ -125,6 +136,8 @@ jobs:
 
 ## 4. アプリを接続する
 
-`deployment.origin` を開く。初回管理者は `admin@felix.test`。初期パスワードは AWS の `<name>-<environment>/ADMIN_PASSWORD` または Azure の実行用 Vault の `admin-password` にある。アプリごとにクライアントを作成し、コールバックを `https://<アプリのホスト名>/auth/callback` に設定する。
+`deployment.origin` を開く。初回管理者は `admin@felix.test`。初期パスワードは AWS の `<name>-<environment>/ADMIN_PASSWORD` または Azure の実行用 Vault の `admin-password` にある。`auth.provider` が `"felix"` のアプリは[公開クライアントの手動登録](#公開クライアントを手動で登録する)に従う。
+
+従来の `"oidc"` ではアプリごとにクライアントを作成し、コールバックを `https://<アプリのホスト名>/auth/callback` に設定する。
 
 [Felix SDK](../../packages/auth/oidc.ts) 側には `IDP_ISSUER` に認証サーバーの `origin`、`IDP_CLIENT_ID` と `IDP_CLIENT_SECRET` に発行した値を登録する。アプリの `APP_ORIGIN` はアプリ自身の URL を使う。ログイン時に SDK は `openid email` を要求する。

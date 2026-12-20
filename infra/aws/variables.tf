@@ -41,6 +41,16 @@ variable "postgres_instance_class" {
   default = "db.t4g.micro"
 }
 
+variable "felix_idp_issuer" {
+  description = "Set the public Felix Auth HTTPS origin for a Felix SDK application. Omit for legacy OIDC applications."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.felix_idp_issuer == null || (!var.felix_auth && can(regex("^https://[a-z0-9.-]+(:[0-9]+)?$", var.felix_idp_issuer)))
+    error_message = "Specify an HTTPS origin without a trailing slash for an application only."
+  }
+}
+
 variable "felix_auth" {
   description = "Create a dedicated Felix Auth deployment with no application worker or web sidecar."
   type        = bool

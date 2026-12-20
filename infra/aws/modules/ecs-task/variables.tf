@@ -1,16 +1,17 @@
 variable "deployment" {
   description = "Non-secret deployment output from the Felix AWS foundation."
   type = object({
-    felix_auth     = optional(bool, false)
-    name           = string
-    environment    = string
-    region         = string
-    registry       = string
-    origin         = string
-    cluster        = string
-    subnets        = list(string)
-    target_group   = string
-    worker_enabled = bool
+    felix_auth       = optional(bool, false)
+    felix_idp_issuer = optional(string)
+    name             = string
+    environment      = string
+    region           = string
+    registry         = string
+    origin           = string
+    cluster          = string
+    subnets          = list(string)
+    target_group     = string
+    worker_enabled   = bool
     tasks = map(object({
       execution_role = string
       security_group = string
@@ -32,6 +33,12 @@ variable "workload" {
     condition     = contains(["migrate", "api", "worker"], var.workload)
     error_message = "Choose migrate, api or worker."
   }
+}
+
+variable "felix_idp_client_id" {
+  description = "Public client ID issued manually in this environment's Felix Auth console."
+  type        = string
+  default     = null
 }
 
 variable "backend_digest" {

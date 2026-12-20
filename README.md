@@ -13,7 +13,7 @@ Felix は PostgreSQL と TypeScript を使う業務アプリ向けの SDK です
 | [Azure](infra/azure) | Azure Container Apps | Azure Database for PostgreSQL Flexible Server | [azure.yml](.github/workflows/azure.yml) |
 | [AWS](infra/aws) | Amazon ECS on Fargate | Amazon RDS for PostgreSQL | [aws.yml](.github/workflows/aws.yml) |
 
-アプリのリポジトリから対象クラウドのモジュールを呼び出します。初回は環境ごとに基盤を作り、以後は共通ワークフローで DB 移行とアプリの更新を行います。ステージングと本番は DB、シークレット、Terraform state を分離します。
+アプリのリポジトリから対象クラウドのモジュールを呼び出します。初回は環境ごとに基盤を作ります。以後は `main` への push でステージング、`release` への push で本番だけを更新します。どちらも同じワークフローで、対象のコミットから Web とバックエンドをビルドし、DB 移行の成功後にアプリを更新します。ステージングと本番は DB、シークレット、Terraform state を分離します。
 
 ### Felix Auth の配備
 
@@ -42,7 +42,7 @@ Felix は PostgreSQL と TypeScript を使う業務アプリ向けの SDK です
 
 ## アプリに導入する
 
-Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
+Node.js 22.20 以上を使います。以下は従来の OIDC 設定を使う配布済みの v0.28.0 の例です。Felix Auth で公開クライアントを手動登録するには、[v0.29.0 の導入手順](#felix-auth-にアプリを登録する)を参照してください。
 
 ```sh
 npm install https://github.com/felix-platform/felix/releases/download/v0.28.0/felix-sdk-0.28.0.tgz
@@ -90,20 +90,83 @@ export default defineConfig({
 
 ### アプリの設定
 
-- `name` はアプリ名です。`crm` の場合、Cookie は `crm_session` と `crm_flow`、Worker 名は `crm-worker` になります。JWT の種類と宛先もこの名前で区別します。IdP のクライアント ID は別途 `IDP_CLIENT_ID` に設定します。
-- `auth.provider` は `"oidc"` に対応します。`userProfile.table` は PostgreSQL のテーブル名です。`usernameField` は確認済みメールを保存する Drizzle のプロパティ名で、`active` は有効状態のプロパティ名です。メール列には一意制約と NOT NULL、`id` と `name` には NOT NULL の文字列列が必要です。
+- `name` はアプリ名です。`crm` の場合、Worker 名は `crm-worker` になります。`"felix"` では発行元ごとにアプリ名を一意にし、`"oidc"` では Cookie と JWT をアプリ名で区別します。
+- `auth.provider` は `"oidc"` と `"felix"` に対応します。`userProfile.table` は PostgreSQL のテーブル名です。`usernameField` は確認済みメールを保存する Drizzle のプロパティ名で、`active` は有効状態のプロパティ名です。メール列には一意制約と NOT NULL、`id` と `name` には NOT NULL の文字列列が必要です。
 - `role.via` は利用者からロールへの単一列の外部キーです。`role.field` には参照先のテーブル名と Drizzle の列名を `roles.code` の形式で指定します。API はリクエスト時、Worker はユーザーとして処理するときに有効状態と最新のロールを確認します。
 - `graphql.expose` には、自動 CRUD の対象にする `graphql.schema` 内の物理テーブル名を列挙します。API とスキーマ出力の両方に適用します。空配列なら対象は0件です。指定漏れや重複はエラーになり、Drizzle の定義や移行済み DB にないテーブルも公開できません。
 - 公開したテーブル間で関連フィールドを生成します。参照先を公開しなくても、公開元の外部キー列は残ります。カスタム Resolver や Worker の DB 操作は `graphql.dbRole` の権限と RLS で制御してください。`expose` は DB の権限を変更しません。
 
 **v0.19 からの移行**　従来の `auth.appId` と同じ値を `name` に設定し、`auth.users` と `auth.roles` の代わりに上の `userProfile` で対応関係を指定します。`engine` は `graphql`、`engine.role` は `graphql.dbRole` に変更し、`expose` を追加して `worker.name` を削除します。旧 Worker 名が `<name>-worker` と異なる場合は、切り替え前に実行中のジョブを確認してください。`config.authTables()` を使ったスクリプトは `users.table` と `roles.table` で Drizzle のテーブルを参照できます。
 
+### Felix Auth にアプリを登録する
+
+`provider: "oidc"` では従来どおり `APP_ORIGIN`、`IDP_ISSUER`、`IDP_CLIENT_ID`、`IDP_CLIENT_SECRET`、`SESSION_SECRET` を設定します。
+
+SDK v0.29.0 とアプリ登録に対応した Felix Auth を使います。リリース前はこのリポジトリで `npm ci` と `npm pack` を実行し、生成した `felix-sdk-0.29.0.tgz` をアプリで `npm install` してください。上の `auth` で `userProfile` はそのままにし、接続設定を次のように変更します。
+
+```ts
+auth: {
+  provider: "felix",
+  userProfile: {
+    table: "users",
+    usernameField: "email",
+    active: "active",
+    role: { via: "roleId", field: "roles.code" },
+  },
+},
+```
+
+アプリの `package.json` に `"dev": "felix dev"` を設定し、Vite の `/auth` と `/graphql` を `http://127.0.0.1:4080` に転送します。ポートを変える場合は `API_PORT` を使ってください。
+
+ローカル、ステージング、本番の各環境で管理者が一度だけアプリを登録します。ユーザーやロールはアプリ側で別途設定してください。
+
+1. 対象環境の Felix Auth 管理画面から「アプリケーション」→「アプリケーションを作成」を開き、「Felix SDK（公開クライアント）」を選択します。
+2. 任意の表示名と、そのアプリのトップページの URL を1件指定し、「作成」を押します。戻り先は `APP_ORIGIN` 直下の `/` です。認証サーバーとアプリには別のホスト名を使います。
+3. 公開 ID と発行元を Web と API の両方に設定します。ローカルで Felix Auth を `ORIGIN=http://localhost:4318` で起動する場合の例です。管理画面の「.env をコピー」でアプリ側に貼り付けられます。
+
+```dotenv
+VITE_FELIX_IDP_ISSUER=http://localhost:4318
+VITE_FELIX_IDP_CLIENT_ID=<管理画面の公開クライアントID>
+FELIX_IDP_ISSUER=http://localhost:4318
+FELIX_IDP_CLIENT_ID=<管理画面の公開クライアントID>
+APP_ORIGIN=http://127.0.0.1:5173
+```
+
+ローカルは DB の初期化後に `npm run dev` を実行します。Web は起動・ビルド時に `VITE_FELIX_IDP_*` の2項目を読み、API は起動時に `FELIX_IDP_*` でトークンの検証先と対象アプリを決めます。DB 移行に ID は不要です。クラウドでは [Azure](infra/azure) または [AWS](infra/aws) の基盤で `felix_idp_issuer` を指定し、対象の [GitHub Environment に公開 ID を設定](infra/auth/README.md#公開クライアントを手動で登録する)します。
+
+起動と配備は認証 DB へアプリを登録しません。URL を変更するときは管理画面で登録済みのアプリを編集します。ID は変わりません。
+
+#### フロントでログインする
+
+```ts
+import { createAuthClient } from "@felix/sdk/browser";
+
+const auth = createAuthClient({
+  clientId: import.meta.env.VITE_FELIX_IDP_CLIENT_ID,
+  issuer: import.meta.env.VITE_FELIX_IDP_ISSUER,
+  onSessionChange: () => location.reload(), // 別タブでログイン・ログアウトした場合
+});
+
+await auth.handleCallback(); // ルーターの起動前に認可コードを交換
+const res = await auth.fetch("/auth/me");
+```
+
+ブラウザの SDK は Web に埋め込んだ公開 ID と発行元を直接使います。公開するのはこの2項目だけです。値を変更したら対象の環境に再配備し、Web を再ビルドします。
+
+ログインボタンから `auth.login()`、ログアウト時に `auth.logout()` を呼び出します。GraphQL の POST にも `auth.fetch` を使います。SDK は認可コードと PKCE、DPoP を使い、ブラウザの IndexedDB に鍵とトークンを保存し、有効期限が近づくと更新します。アプリで `client_secret` や `SESSION_SECRET` を用意する必要はありません。
+
+API はリクエストごとに Felix Auth にトークンと DPoP 証明の検証を依頼し、確認済みメールを使ってアプリの DB から有効ユーザーと現在のロールを取得します。未認証は 401、利用登録がない場合は 403、認証サーバーに接続できない場合は 503 を返します。
+
+### CLI コマンド
+
 | コマンド | 処理 |
 | --- | --- |
 | `felix generate --name initial` | Drizzle Kit で移行 SQL を生成 |
 | `felix migrate` | SQL を適用。worker 設定があれば DBOS を初期化し、graphql.dbRole にキュー登録用の権限を付与 |
 | `felix user create --email admin@example.com --role ADMIN` | アプリの DB にメールとロールを事前登録 |
-| `felix start` | OIDC 認証と GraphQL API を起動 |
+| `felix dev` | 登録済みの設定で API と Vite を起動 |
+| `felix build` | 認証への接続を行わず Vite でビルド |
+| `felix start` | 認証ミドルウェアと GraphQL API を起動 |
 | `felix worker` | Workflow と Schedule を読み込み、DBOS Worker を起動 |
 | `felix export-schema` | PostGraphile の `exportSchemaSDLPath` で `webDir/schema.graphql` に出力（既定は設定ファイルから見た `../web`） |
 | `felix codegen` | スキーマ出力後に webDir の codegen.ts で GraphQL Code Generator を実行 |
@@ -139,7 +202,7 @@ CLI は `felix.config.ts` の DB 接続設定と `auth.userProfile` を使い、
 
 ## 任意のログイン処理を追加する
 
-既定では、あらかじめ登録した有効なユーザーだけがログインできます。アプリごとに `auth.hooks.beforeLogin` を指定すると、OIDC の ID トークンを検証後、ユーザーを照合する前に処理を追加できます。フックはログインのたびに実行されます。セッションの確認や GraphQL のリクエストでは実行されません。
+既定では、あらかじめ登録した有効なユーザーだけがログインできます。`provider: "oidc"` のアプリで `auth.hooks.beforeLogin` を指定すると、OIDC の ID トークンを検証後、ユーザーを照合する前に処理を追加できます。フックはログインのたびに実行されます。セッションの確認や GraphQL のリクエストでは実行されません。
 
 1. `claims` には検証済みの ID トークンの内容が入り、`email` は正規化済みです。メールが未確認の場合はフックを実行しません。
 2. `db` はサーバーの DB 接続ロールで実行する Drizzle トランザクションです。この時点ではログインユーザーの RLS は適用されません。`tables` から `userProfile` に対応する `users`、`roles`、列名の設定 `profile` を参照できます。
@@ -456,9 +519,13 @@ packages/
 │   ├── exposedTablesPlugin.ts      # graphql.expose にないテーブルを PostGraphile の自動生成から外す
 │   ├── httpServer.ts               # Hono に認証と GraphQL のルートを登録し、リクエストの送信元を検証する
 │   └── viewerPermissionsPlugin.ts  # 操作可否を返す viewerCanXXX フィールドを GraphQL に追加する
+├── browser/
+│   └── index.ts                    # ブラウザのログイン、トークン更新、API 呼び出しとログアウトを行う
 └── auth/
     ├── index.ts                    # ログイン・コールバック・ユーザー取得・ログアウトとセッション確認を処理する
     ├── email.ts                    # CLI とログインでメールアドレスを検証し、表記をそろえる
+    ├── felix.ts                    # Felix Auth の公開 ID と両方の URL を検証する
+    ├── resource.ts                 # トークンと DPoP 証明を Felix Auth に照会し、利用者を特定する
     ├── oidc.ts                     # 接続先を検証し、IdP と通信する OIDC クライアントを作る
     └── tokens.ts                   # セッション JWT の署名・検証とログイン中の一時データの暗号化・復号を行う
 ```

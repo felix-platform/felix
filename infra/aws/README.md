@@ -4,6 +4,14 @@
 
 Felix アプリを Amazon ECS on Fargate と Amazon RDS for PostgreSQL に配置する。アプリ側が環境設定、Dockerfile、DB 移行コマンドを持ち、Felix 側がリソース定義、ビルドと公開順を管理する。実際の呼び出し方は [felix-sample-app](https://github.com/felix-platform/felix-sample-app) の `infra/aws` を参照。
 
+## Felix Auth で公開クライアントを使う場合
+
+基盤の `felix_idp_issuer` に、同じ環境の認証サーバーの HTTPS オリジンを設定する。基盤作成後に[管理画面でアプリを登録](../auth/README.md#公開クライアントを手動で登録する)し、GitHub Environment（`aws-staging` と `aws-production`）の Variables に公開 ID を `FELIX_IDP_CLIENT_ID` として保存する。GitHub Actions はこの値を `TF_VAR_felix_idp_client_id` でアプリの Terraform へ渡す。アプリ側のリリース用ルートで `variable "felix_idp_client_id" { type = string }` を定義し、アプリモジュールに `felix_idp_client_id = var.felix_idp_client_id` を渡す。
+
+Web の Dockerfile はビルド用ステージで `ARG VITE_FELIX_IDP_CLIENT_ID` と `ARG VITE_FELIX_IDP_ISSUER` を定義する。[イメージ作成処理](scripts/images.sh) が環境ごとの公開 ID と発行元だけを渡す。API は実行時に `FELIX_IDP_ISSUER`、`FELIX_IDP_CLIENT_ID`、`APP_ORIGIN` を受け取る。公開 ID や発行元を変更したら Web を再ビルドし、API と一緒に配備する。
+
+以下のサーバーアプリの登録、ID・シークレット設定、`/auth/callback` は `felix_idp_issuer` を省略した従来の OIDC アプリにだけ適用する。
+
 ## 基盤を作る
 
 Terraform 1.11 以上、AWS プロバイダー 6.73 以上の 6.x を使う。アプリ側のプロバイダーでリージョンと `allowed_account_ids` を明示する。使っていないホスト名と、その親ドメインを管理する同一アカウントの Route 53 公開ホストゾーンが必要。
@@ -45,35 +53,40 @@ output "deployment" {
 2. アプリ側の `infra/aws/migration` が [ecs-task](modules/ecs-task) に `workload = "migrate"`、`deployment`、`backend_digest` と `command` を渡し、`task_definition` に ARN を出力する。公開処理は Fargate で1タスクだけ実行し、その ARN と終了コードを照合する。
 3. 成功後、`infra/aws/apps` が [ecs-services](modules/ecs-services) に `deployment`、`backend_digest` と `web_digest` を渡す。`origin` と `services`（サービス名から対象タスク定義 ARN への対応）を出力する。公開処理は稼働数と実際のリビジョンを照合し、旧版へのロールバックも検出する。
 
-実行時は Web と API を[同じ Fargate タスク](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-task-networking.html)に配置する。ALB は Web の 8080 番に接続し、`/auth/me` に HTTP 200 が返ることを確認する。Web は `/auth` と `/graphql` を同一タスク内の API へ転送する。API は1タスク、本番は2タスクで稼働する。Worker は別のサービスで1タスクを維持し、更新時に旧タスクを先に停止する。
+実行時は Web と API を[同じ Fargate タスク](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-task-networking.html)に配置する。ALB は Web の 8080 番に接続し、Felix Auth では `/auth/health`、従来の OIDC では `/auth/me` に HTTP 200 が返ることを確認する。Web は `/auth` と `/graphql` を同一タスク内の API へ転送する。API は1タスク、本番は2タスクで稼働する。Worker は別のサービスで1タスクを維持し、更新時に旧タスクを先に停止する。
 
 ### コンテナの契約
 
 - ルート Dockerfile に `web` と `aws-backend` ターゲットを用意する。バックエンドは Linux AMD64 で、既定コマンドが API を起動する。DB URL は `sslmode=verify-full` と `sslrootcert=/etc/felix/rds.pem` を使う。[RDS の公開 CA バンドル](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html)をバックエンドのこのパスに読み取り可能な状態で配置する。
-- Web にシークレットを渡さない。API は `APP_ORIGIN`、`SESSION_SECRET`、実行用 `DATABASE_URL` と `IDP_ISSUER`、`IDP_CLIENT_ID`、`IDP_CLIENT_SECRET` を使う。後者3つの値は公開前に運用担当者が Secrets Manager に登録する。
+- Web にシークレットを渡さない。API は `APP_ORIGIN` と実行用 `DATABASE_URL` を使う。Felix Auth では `FELIX_IDP_ISSUER` と `FELIX_IDP_CLIENT_ID`、従来の OIDC では `SESSION_SECRET` と `IDP_ISSUER`、`IDP_CLIENT_ID`、`IDP_CLIENT_SECRET` を使う。後者3つの値は公開前に運用担当者が Secrets Manager に登録する。
 - 移行タスクには `DATABASE_URL` として `felix_migrator` の URL と、`RUNTIME_DATABASE_URL` として `felix_runtime` 用の URL を渡す。アプリのコマンドでマイグレーション、実行用ログインの作成と権限付与、初期マスターの反映を行う。
 - Worker は実行用 `DATABASE_URL` だけを受け取り、`node node_modules/.bin/felix worker` で起動する。成果物の保存先は `worker_output_path`（既定 `/app/apps/api/output`）。EFS アクセスポイントの UID と GID は 1000。
 
 ## GitHub Actions
 
-アプリの `main` から [aws.yml](../../.github/workflows/aws.yml) を呼ぶ。`target` は `staging` か `production`。本番を指定すると、同じ実行で成功した staging の両イメージをダイジェストで指定し、同じリージョンの本番 ECR にコピーする。[環境別ジョブ](../../.github/workflows/aws-release.yml)は [GitHub.com の job コンテキスト](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)で共通スクリプトを同じ SHA から取得する。
+アプリのリポジトリで [aws.yml](../../.github/workflows/aws.yml) を呼ぶ。`application` は基盤の `name` と一致させる。`main` への push は `staging`、`release` への push は `production` だけを更新する。どちらも対象のコミットから Web とバックエンドをビルドし、自環境の ECR に登録してダイジェストを照合する。環境間でイメージをコピーする権限は不要。
 
 ```yaml
+name: Deploy to AWS
+on:
+  push:
+    branches: [main, release]
+
 permissions: {}
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
       id-token: write
     uses: felix-platform/felix/.github/workflows/aws.yml@<commit>
     with:
       application: crm
-      target: ${{ inputs.target }}
+      target: ${{ github.ref == 'refs/heads/release' && 'production' || 'staging' }}
 ```
 
-- 呼び出し側の GitHub Environments は `aws-staging` と `aws-production`。デプロイ元を `main` に限定し、本番には承認者を設定する。環境変数として `AWS_DEPLOYMENT`（`deployment` 出力の JSON）、`AWS_DEPLOY_ROLE_ARN`、`TF_STATE_BUCKET` を設定する。AWS の固定アクセスキーは使わない。
-- [github.tf](github.tf) の `github` に `repository` と `release_bucket` を指定すると既存の GitHub OIDC プロバイダーを使ってロールを作る。`repository` には [OIDC の subject](https://docs.github.com/en/actions/reference/security/oidc) の `repo:` と `:environment:` の間を指定する。別アカウントの staging を使う場合は、本番の `github.staging_account_id` と GitHub 変数 `STAGING_AWS_ACCOUNT_ID` を合わせ、staging 側の両 ECR から本番の公開ロールへの読み取りを許可する。
+- GitHub Environments のデプロイ元を `aws-staging` は `main`、`aws-production` は `release` ブランチだけに限定する。環境変数として `AWS_DEPLOYMENT`（`deployment` 出力の JSON）、`AWS_DEPLOY_ROLE_ARN`、`TF_STATE_BUCKET` を設定する。AWS の固定アクセスキーは使わない。
+- [github.tf](github.tf) の `github` に `repository` と `release_bucket` を指定すると既存の GitHub OIDC プロバイダーを使ってロールを作る。`repository` には [OIDC の subject](https://docs.github.com/en/actions/reference/security/oidc) の `repo:` と `:environment:` の間を指定する。アプリの公開ロールは対象環境の ECR だけを使用する。
 - ロールは基盤 state と秘密値を直接読めない。タスク定義を変更し移行タスクを起動できるため、リポジトリと Environment の保護、ワークフロー変更のレビューを行う。独自ロールを使う場合は `github` を省略し、[ポリシー](modules/github-actions/main.tf)を参考に権限を設定する。
+- [GitHub.com の job コンテキスト](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)を使い、共通ワークフローと同じコミットの[スクリプト](scripts)を取得する。
 - [公開スクリプト](scripts/release.sh)は S3 の `release/<アプリ名>/<環境名>/migration.tfstate` と `apps.tfstate` をロックして使う。タスク定義の同一ファミリー内での新リビジョン作成を除き、削除を含む計画で停止する。旧タスク定義は残る。不要な ECR イメージやタスク定義を整理するときは、稼働中と復旧用のリビジョンを確認する。
