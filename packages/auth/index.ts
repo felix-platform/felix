@@ -2,11 +2,13 @@ import { createMiddleware } from "hono/factory";
 import * as oidc from "openid-client";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { randomBytes } from "node:crypto";
+import { managedClient, type ManagedAuth } from "./managed.js";
 import { createProvider } from "./oidc.js";
 import { normalizeEmail } from "./email.js";
 import { createTokens } from "./tokens.js";
 
-export const providers = { oidc: createProvider };
+export type ProviderConfig = { provider: "oidc" } | ManagedAuth;
 
 export type VerifiedClaims = oidc.IDToken & {
   email: string;
@@ -14,7 +16,7 @@ export type VerifiedClaims = oidc.IDToken & {
 };
 
 type AuthOptions<User extends { id: string }> = {
-  provider: keyof typeof providers;
+  config: ProviderConfig;
   appId: string;
   env?: NodeJS.ProcessEnv;
   registrationMessage: string;
@@ -24,14 +26,19 @@ type AuthOptions<User extends { id: string }> = {
 };
 export function createAuth<User extends { id: string }>({
   appId,
-  provider: method,
+  config,
   env = process.env,
   registrationMessage,
   beforeLogin,
   findIdentity,
   findUser,
 }: AuthOptions<User>) {
-  const provider = providers[method](env);
+  const managed =
+    config.provider === "felix" ? managedClient(appId, config, env) : undefined;
+  const provider = createProvider(env, managed);
+  const secret =
+    env.SESSION_SECRET ||
+    (managed?.local ? randomBytes(32).toString("hex") : undefined);
   const { origin, client, issuer, callback } = provider;
   const {
     createSession,
@@ -40,7 +47,7 @@ export function createAuth<User extends { id: string }>({
     readFlow,
     sessionSeconds,
     flowSeconds,
-  } = createTokens(provider, appId, env.SESSION_SECRET);
+  } = createTokens(provider, appId, secret);
   const sessionCookie = appId + "_session",
     flowCookie = appId + "_flow";
   const cookie = {
@@ -100,7 +107,10 @@ export function createAuth<User extends { id: string }>({
       .catch(() => null);
     const claims = result?.claims();
     if (claims?.iss !== issuer || typeof claims.sub !== "string" || !claims.sub)
-      return c.text("Felix IdPで認証できませんでした", 401);
+      return c.text(
+        "ログインを確認できませんでした。もう一度お試しください。",
+        401,
+      );
     deleteCookie(c, sessionCookie, cookie);
     const email = normalizeEmail(claims.email);
     if (!email || claims.email_verified !== true)

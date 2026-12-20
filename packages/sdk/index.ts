@@ -10,7 +10,7 @@ import { migrateDbos } from "./dbos.js";
 import type { WorkerConfig } from "./worker.js";
 import { dirname, resolve } from "node:path";
 import { once } from "node:events";
-import { providers } from "../auth/index.js";
+import { deployAuth } from "../auth/managed.js";
 import { databaseAuth, type AuthConfig } from "./databaseAuth.js";
 import { createEngine, startServer } from "../engine/index.js";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -35,11 +35,8 @@ export function defineConfig(config: Config) {
   const { name, graphql, auth } = config;
   if (typeof name !== "string" || !/^[a-z][a-z0-9_-]*$/.test(name))
     throw Error("Invalid application name");
-  if (!Object.hasOwn(providers, auth?.provider))
-    throw Error(
-      "Unsupported auth.provider: expected " +
-        Object.keys(providers).join(", "),
-    );
+  if (auth?.provider !== "oidc" && auth?.provider !== "felix")
+    throw Error("Unsupported auth.provider: expected oidc or felix");
   if (
     auth.hooks?.beforeLogin !== undefined &&
     typeof auth.hooks.beforeLogin !== "function"
@@ -79,6 +76,13 @@ export function defineConfig(config: Config) {
   return {
     ...config.db,
     webDir,
+    async deployAuth() {
+      if (auth.provider !== "felix")
+        throw Error(
+          'Set auth.provider to "felix" for managed client deployment',
+        );
+      await deployAuth(name, auth);
+    },
     async migrateDbos() {
       if (!config.worker) return;
       await migrateDbos(connectionString, graphql.dbRole);

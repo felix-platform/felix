@@ -17,7 +17,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 
 ## アプリに導入する
 
-Node.js 22.20 以上を使います。GitHub Releases のビルド済みパッケージを指定してください。
+Node.js 22.20 以上を使います。以下は従来の OIDC 設定を使う配布済みの v0.28.0 の例です。Felix Auth を設定ファイルから登録するには、[v0.29.0 の導入手順](#felix-auth-にアプリを登録する)を参照してください。
 
 ```sh
 npm install https://github.com/felix-platform/felix/releases/download/v0.28.0/felix-sdk-0.28.0.tgz
@@ -65,8 +65,8 @@ export default defineConfig({
 
 ### アプリの設定
 
-- `name` はアプリ名です。`crm` の場合、Cookie は `crm_session` と `crm_flow`、Worker 名は `crm-worker` になります。JWT の種類と宛先もこの名前で区別します。IdP のクライアント ID は別途 `IDP_CLIENT_ID` に設定します。
-- `auth.provider` は `"oidc"` に対応します。`userProfile.table` は PostgreSQL のテーブル名です。`usernameField` は確認済みメールを保存する Drizzle のプロパティ名で、`active` は有効状態のプロパティ名です。メール列には一意制約と NOT NULL、`id` と `name` には NOT NULL の文字列列が必要です。
+- `name` はアプリ名です。`crm` の場合、Cookie は `crm_session` と `crm_flow`、Worker 名は `crm-worker` になります。JWT の種類と宛先もこの名前で区別します。
+- `auth.provider` は `"oidc"` と `"felix"` に対応します。`userProfile.table` は PostgreSQL のテーブル名です。`usernameField` は確認済みメールを保存する Drizzle のプロパティ名で、`active` は有効状態のプロパティ名です。メール列には一意制約と NOT NULL、`id` と `name` には NOT NULL の文字列列が必要です。
 - `role.via` は利用者からロールへの単一列の外部キーです。`role.field` には参照先のテーブル名と Drizzle の列名を `roles.code` の形式で指定します。API はリクエスト時、Worker はユーザーとして処理するときに有効状態と最新のロールを確認します。
 - `graphql.expose` には、自動 CRUD の対象にする `graphql.schema` 内の物理テーブル名を列挙します。API とスキーマ出力の両方に適用します。空配列なら対象は0件です。指定漏れや重複はエラーになり、Drizzle の定義や移行済み DB にないテーブルも公開できません。
 - 公開したテーブル間で関連フィールドを生成します。参照先を公開しなくても、公開元の外部キー列は残ります。カスタム Resolver や Worker の DB 操作は `graphql.dbRole` の権限と RLS で制御してください。`expose` は DB の権限を変更しません。
@@ -78,12 +78,37 @@ export default defineConfig({
 | `felix generate --name initial` | Drizzle Kit で移行 SQL を生成 |
 | `felix migrate` | SQL を適用。worker 設定があれば DBOS を初期化し、graphql.dbRole にキュー登録用の権限を付与 |
 | `felix user create --email admin@example.com --role ADMIN` | アプリの DB にメールとロールを事前登録 |
+| `felix auth deploy` | Felix Auth の登録を確認し、初回と戻り先変更時に承認用 URL を表示 |
 | `felix start` | OIDC 認証と GraphQL API を起動 |
 | `felix worker` | Workflow と Schedule を読み込み、DBOS Worker を起動 |
 | `felix export-schema` | PostGraphile の `exportSchemaSDLPath` で `webDir/schema.graphql` に出力（既定は設定ファイルから見た `../web`） |
 | `felix codegen` | スキーマ出力後に webDir の codegen.ts で GraphQL Code Generator を実行 |
 
-移行にはアプリ側に `drizzle-kit`、型生成には Web 側に `@graphql-codegen/cli` が必要です。認証には [Felix IdP](https://github.com/felix-platform/felix-idp) などの OIDC プロバイダーを使います。[設定例と必要な環境変数](https://github.com/felix-platform/felix-sample-app#felix-idp-の接続設定) を参照してください。
+移行にはアプリ側に `drizzle-kit`、型生成には Web 側に `@graphql-codegen/cli` が必要です。`provider: "oidc"` では従来どおり `APP_ORIGIN`、`IDP_ISSUER`、`IDP_CLIENT_ID`、`IDP_CLIENT_SECRET`、`SESSION_SECRET` を設定します。
+
+### Felix Auth にアプリを登録する
+
+SDK v0.29.0 とアプリ登録に対応した Felix Auth を使います。リリース前はこのリポジトリで `npm ci` と `npm pack` を実行し、生成した `felix-sdk-0.29.0.tgz` をアプリで `npm install` してください。上の `auth` で `userProfile` はそのままにし、接続設定を次のように変更します。
+
+```ts
+auth: {
+  provider: "felix",
+  issuer: "http://localhost:4318",
+  origin: "http://127.0.0.1:5173",
+  userProfile: {
+    table: "users",
+    usernameField: "email",
+    active: "active",
+    role: { via: "roleId", field: "roles.code" },
+  },
+},
+```
+
+1. `npx felix auth deploy` を実行します。SDK はアプリ名 `crm` から公開 ID `felix:crm` と、`origin` から `/auth/callback` の URL を決めます。
+2. 初回と戻り先の変更時だけ、Felix Auth のオーナーが表示された URL で内容を確認し、反映します。CLI は最大 5 分待ち、CI では未承認なら直ちに失敗します。戻り先は各発行元でアプリごとに 1 件です。環境ごとに発行元を分けてください。
+3. `npx felix start` で起動します。ユーザー認証には認可コードと PKCE（S256）を使います。クライアントシークレットは発行しません。確認済みメールとロールの照合は従来どおりです。
+
+両 URL ともパスや末尾のスラッシュを含めず、Cookie が混ざらないようホスト名を分けます。HTTP は開発用の `localhost` と `127.0.0.1` でポート指定がある場合だけ使えます。この場合は `SESSION_SECRET` を省略すると起動ごとにセッション鍵を生成します。HTTPS 環境では `openssl rand -hex 32` で生成した `SESSION_SECRET` を同じ環境の API 間で共有してください。
 
 ## CLI でユーザーを事前登録する
 
@@ -432,6 +457,7 @@ packages/
 └── auth/
     ├── index.ts                    # ログイン・コールバック・ユーザー取得・ログアウトとセッション確認を処理する
     ├── email.ts                    # CLI とログインでメールアドレスを検証し、表記をそろえる
+    ├── managed.ts                  # Felix Auth の公開 ID と戻り先を確認し、登録画面へ案内する
     ├── oidc.ts                     # 接続先を検証し、IdP と通信する OIDC クライアントを作る
     └── tokens.ts                   # セッション JWT の署名・検証とログイン中の一時データの暗号化・復号を行う
 ```

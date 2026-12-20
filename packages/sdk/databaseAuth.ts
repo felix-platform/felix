@@ -2,14 +2,13 @@ import { and, eq } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
   createAuth,
-  type providers,
+  type ProviderConfig,
   type VerifiedClaims,
 } from "../auth/index.js";
 import type { resolveAuthTables, UserProfile } from "./tableRegistry.js";
 
 export type AuthTables = ReturnType<typeof resolveAuthTables>;
-export type AuthConfig = {
-  provider: keyof typeof providers;
+export type AuthConfig = ProviderConfig & {
   userProfile: UserProfile;
   registrationMessage?: string;
   hooks?: {
@@ -23,15 +22,16 @@ export type AuthConfig = {
 
 export function databaseAuth(
   appId: string,
-  { provider, registrationMessage, hooks }: AuthConfig,
+  config: AuthConfig,
   tables: AuthTables,
   db: NodePgDatabase,
 ) {
   const { users, roles } = tables;
+  const { registrationMessage, hooks } = config;
   const beforeLogin = hooks?.beforeLogin;
   return createAuth({
     appId,
-    provider,
+    config,
     registrationMessage:
       registrationMessage ?? "利用登録が必要です。管理者に連絡してください。",
     beforeLogin:
