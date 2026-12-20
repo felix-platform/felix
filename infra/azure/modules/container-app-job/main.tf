@@ -43,7 +43,7 @@ resource "azurerm_container_app_job" "migration" {
     container {
       name    = "migration"
       image   = "${local.target.registry}/backend@${var.backend_digest}"
-      command = var.command
+      command = local.target.felix_auth ? ["npm", "run", "db:provision"] : var.command
       cpu     = 0.5
       memory  = "1Gi"
       env {

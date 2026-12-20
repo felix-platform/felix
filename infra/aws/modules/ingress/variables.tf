@@ -1,3 +1,8 @@
+variable "health_path" {
+  type    = string
+  default = "/auth/me"
+}
+
 variable "name" {
   type = string
 }

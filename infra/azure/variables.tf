@@ -34,6 +34,13 @@ variable "postgres_sku" {
   default = "B_Standard_B1ms"
 }
 
+variable "felix_auth" {
+  description = "Create a dedicated Felix Auth deployment with no application worker or web sidecar."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "worker_enabled" {
   description = "Provision the Worker, its managed identity, access grants and Azure Files storage."
   type        = bool

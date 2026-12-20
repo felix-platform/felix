@@ -2,9 +2,16 @@
 set -euo pipefail
 
 : "${TF_VAR_deployment:?Set AWS_DEPLOYMENT for this environment}"
-: "${TF_VAR_backend_digest:?Missing backend digest}" "${TF_VAR_web_digest:?Missing web digest}"
+: "${TF_VAR_backend_digest:?Missing backend digest}"
 [[ "$TARGET" == staging || "$TARGET" == production ]]
 dir=infra/aws
+if [[ -n "${AUTH_IMAGE:-}" ]]; then
+  [[ "$AUTH_IMAGE" == "ghcr.io/felix-platform/felix-auth@$TF_VAR_backend_digest" ]] ||
+    { echo "Release digest differs from Felix Auth image" >&2; exit 1; }
+  dir=infra/auth/aws
+else
+  : "${TF_VAR_web_digest:?Missing web digest}"
+fi
 cluster=$(jq -er .cluster <<< "$TF_VAR_deployment")
 [[ "$cluster" == "$APP_NAME-$TARGET" ]]
 

@@ -1,5 +1,6 @@
 data "aws_route53_zone" "public" {
-  zone_id = var.hosted_zone_id
+  zone_id      = var.hosted_zone_id
+  private_zone = false
 }
 
 resource "aws_acm_certificate" "web" {
@@ -51,7 +52,7 @@ resource "aws_lb_target_group" "web" {
   protocol             = "HTTP"
   deregistration_delay = 30
   health_check {
-    path                = "/auth/me"
+    path                = var.health_path
     matcher             = "200"
     interval            = 15
     healthy_threshold   = 2

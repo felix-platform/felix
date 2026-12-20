@@ -1,3 +1,13 @@
+variable "felix_auth" {
+  type    = bool
+  default = false
+}
+
+variable "production" {
+  type    = bool
+  default = false
+}
+
 variable "name" {
   type = string
 }

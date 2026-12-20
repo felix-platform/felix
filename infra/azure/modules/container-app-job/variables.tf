@@ -1,6 +1,7 @@
 variable "deployment" {
   description = "The deployment output from the Azure foundation."
   type = object({
+    felix_auth     = optional(bool, false)
     name           = string
     location       = string
     group          = string

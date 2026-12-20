@@ -1,0 +1,94 @@
+name: Release one Felix Auth environment
+on:
+  workflow_call:
+    inputs:
+      application:
+        type: string
+        required: true
+      cloud:
+        type: string
+        required: true
+      image:
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+      staging_digest:
+        type: string
+    outputs:
+      digest:
+        value: ${{ jobs.release.outputs.digest }}
+
+# auth.yml grants packages:read only to staging. Production reads the staging registry.
+jobs:
+  release:
+    if: >-
+      github.ref == 'refs/heads/main' && (inputs.cloud == 'aws' || inputs.cloud == 'azure') &&
+      (inputs.environment == 'staging' || inputs.environment == 'production')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: auth-${{ inputs.cloud }}-${{ inputs.environment }}
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+    env:
+      APP_NAME: ${{ inputs.application }}
+      AUTH_IMAGE: ${{ inputs.image }}
+      CLOUD: ${{ inputs.cloud }}
+      TARGET: ${{ inputs.environment }}
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      TF_VAR_deployment: ${{ inputs.cloud == 'aws' && vars.AWS_DEPLOYMENT || vars.AZURE_DEPLOYMENT }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      AWS_PAGER: ""
+      TF_STATE_STORAGE: ${{ vars.TF_STATE_STORAGE }}
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      ARM_USE_OIDC: "true"
+    steps:
+      - name: Check out only Felix infrastructure at the workflow commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: infra
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd
+        with:
+          terraform_version: 1.14.6
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
+        if: inputs.cloud == 'aws'
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ fromJSON(vars.AWS_DEPLOYMENT).region }}
+          allowed-account-ids: ${{ fromJSON(vars.AWS_DEPLOYMENT).account }}
+          role-session-name: felix-auth-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6
+        if: inputs.cloud == 'azure'
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - name: Check deployment target
+        run: bash "infra/$CLOUD/scripts/check-target.sh"
+      - name: Copy the exact image to the deployment registry
+        id: image
+        env:
+          GHCR_USER: ${{ vars.FELIX_AUTH_USER || github.actor }}
+          GHCR_TOKEN: ${{ inputs.environment == 'staging' && (secrets.FELIX_AUTH_TOKEN || github.token) || '' }}
+          STAGING_BACKEND: ${{ inputs.staging_digest }}
+          STAGING_REGISTRY_ID: ${{ vars.STAGING_REGISTRY_ID }}
+          STAGING_AWS_ACCOUNT_ID: ${{ vars.STAGING_AWS_ACCOUNT_ID }}
+        run: bash infra/auth/scripts/image.sh
+      - name: Migrate PostgreSQL and deploy Felix Auth
+        env:
+          TF_VAR_backend_digest: ${{ steps.image.outputs.digest }}
+        run: bash "infra/$CLOUD/scripts/release.sh"
+      - name: Verify database health and the OpenID issuer
+        run: |
+          origin=$(jq -er .origin <<< "$TF_VAR_deployment")
+          fetch() { curl -fsS --max-time 15 --retry 6 --retry-all-errors --retry-delay 5 "$origin/$1"; }
+          [[ "$(fetch health)" == ok ]]
+          fetch .well-known/openid-configuration | jq -e --arg origin "$origin" '.issuer == $origin'

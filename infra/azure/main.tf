@@ -5,11 +5,12 @@ resource "random_id" "suffix" {
 }
 
 locals {
-  production    = var.environment == "production"
-  prefix        = "${var.name}-${var.environment}"
-  unique        = "${var.name}${local.production ? "p" : "s"}${random_id.suffix.hex}"
-  tags          = merge(var.tags, { application = var.name, environment = var.environment })
-  principal_ids = { for key, identity in azurerm_user_assigned_identity.app : key => identity.principal_id }
+  worker_enabled = var.worker_enabled && !var.felix_auth
+  production     = var.environment == "production"
+  prefix         = "${var.name}-${var.environment}"
+  unique         = "${var.name}${local.production ? "p" : "s"}${random_id.suffix.hex}"
+  tags           = merge(var.tags, { application = var.name, environment = var.environment })
+  principal_ids  = { for key, identity in azurerm_user_assigned_identity.app : key => identity.principal_id }
 }
 
 resource "azurerm_resource_group" "app" {
@@ -47,7 +48,7 @@ resource "azurerm_container_app_environment" "app" {
 }
 
 resource "azurerm_user_assigned_identity" "app" {
-  for_each            = toset(concat(["api", "migrate"], var.worker_enabled ? ["worker"] : []))
+  for_each            = toset(concat(["api", "migrate"], local.worker_enabled ? ["worker"] : []))
   name                = "${local.prefix}-${each.key}"
   resource_group_name = azurerm_resource_group.app.name
   location            = var.location
@@ -78,6 +79,7 @@ module "postgresql" {
 module "key_vault" {
   source = "./modules/key-vault"
 
+  felix_auth     = var.felix_auth
   resource_group = azurerm_resource_group.app
   names = {
     app     = "kv-a-${local.unique}"
@@ -93,7 +95,7 @@ module "key_vault" {
 
 module "storage" {
   source = "./modules/storage"
-  count  = var.worker_enabled ? 1 : 0
+  count  = local.worker_enabled ? 1 : 0
 
   resource_group = azurerm_resource_group.app
   name           = "files${local.unique}"
