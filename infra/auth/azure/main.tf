@@ -18,12 +18,11 @@ terraform {
 variable "settings" {
   description = "Dedicated network and deployment target for one Felix Auth environment."
   type = object({
-    enable_client_registration = optional(bool, false)
-    name                       = optional(string, "auth")
-    environment                = string
-    subscription_id            = string
-    location                   = optional(string, "japaneast")
-    vnet_cidr                  = string
+    name            = optional(string, "auth")
+    environment     = string
+    subscription_id = string
+    location        = optional(string, "japaneast")
+    vnet_cidr       = string
   })
 }
 
@@ -43,7 +42,7 @@ module "auth" {
 }
 
 output "deployment" {
-  value = merge(module.auth.deployment, { enable_client_registration = var.settings.enable_client_registration })
+  value = module.auth.deployment
 }
 
 output "vault_name" {

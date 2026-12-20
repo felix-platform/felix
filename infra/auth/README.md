@@ -11,16 +11,16 @@
 
 API、管理画面、ログイン画面は1つのイメージで起動する。Worker、成果物ストレージ、別の Web コンテナは作らない。既存アプリの基盤や state は流用しない。この手順では空の DB を作成する。既存ユーザーの移行や接続アプリの切り替えは含まない。
 
-## アプリの自動登録を有効にする
+## 公開クライアントを手動で登録する
 
-公開クライアントに対応した Felix Auth を使い、`0003_managed_clients` を先に適用する。従来の `v1.0.0` では登録できない。ステージングと本番ごとに認証サーバーを用意し、異なる登録用キーを作る（例 `openssl rand -hex 32`）。専用基盤では `settings.enable_client_registration = true` にして基盤の `deployment` 出力を更新する。既定では無効。
+「Felix SDK（公開クライアント）」に対応した Felix Auth を使う。従来の `v1.0.0` ではシークレットを使うサーバーアプリのみ作成できる。認証サーバーには、アプリ登録のための鍵や追加インフラは不要。
 
-- Azure はアプリ用 Key Vault の `felix-deploy-token` に保存する。既存 Container Apps を使う場合は `FELIX_DEPLOY_TOKEN` を事前にシークレット参照として追加する。既存ホストの更新はその参照を維持する。
-- AWS は基盤が用意した Secrets Manager の `<名前>-<環境>/FELIX_DEPLOY_TOKEN` に値を設定する。登録用キーの値を Terraform の変数や出力には含めない。
+1. ステージングと本番を分け、それぞれのアプリ基盤に対応する認証サーバーの HTTPS オリジンを `felix_idp_issuer` として指定する。
+2. 同じ環境の Felix Auth に管理者でサインインする。「アプリケーションを作成」で「Felix SDK（公開クライアント）」を選び、アプリ名とアプリ側の `deployment.origin` 末尾に `/` を加えた URL を入力する。
+3. 発行された公開 ID をアプリの GitHub Environment の **Variables** に `FELIX_IDP_CLIENT_ID` として保存する。Azure は `staging`・`production`、AWS は `aws-staging`・`aws-production` を使う。値は環境ごとに発行する。
+4. アプリを配備し、`/auth/config` の `clientId` と `issuer` が管理画面の値に一致することを確認する。ログイン後、登録した URL に戻ることも確認する。
 
-同じキーを対象アプリの GitHub Environment の Secret `FELIX_DEPLOY_TOKEN` に登録する。Azure は `staging` と `production`、AWS は `aws-staging` と `aws-production`。発行元内のアプリを変更できるキーのため、環境の利用を信頼できるリリースブランチに限定し、本番には承認者を設定する。リポジトリ全体の Secret として共有しない。
-
-アプリ側は `felix_idp_issuer` にその環境の認証サーバーの HTTPS オリジンを設定する。アプリを配備すると、再利用ワークフローが [登録処理](register-client.mjs) を実行する。入力には環境の `deployment` 出力を使う。承認前の PR、ビルド、アプリのコンテナにはキーを渡さない。
+配備ジョブは公開 ID の有無と形式を確認する。ID と戻り先の変更は管理者だけが管理画面で行う。
 
 ## 1. 基盤を作成する
 
@@ -136,7 +136,7 @@ jobs:
 
 ## 4. アプリを接続する
 
-`deployment.origin` を開く。初回管理者は `admin@felix.test`。初期パスワードは AWS の `<name>-<environment>/ADMIN_PASSWORD` または Azure の実行用 Vault の `admin-password` にある。`auth.provider` が `"felix"` のアプリは[自動登録](#アプリの自動登録を有効にする)を設定して GitHub Actions から配備する。管理画面に表示された公開 ID と戻り先を、アプリの `/auth/config` と環境の `origin` に照らして確認する。
+`deployment.origin` を開く。初回管理者は `admin@felix.test`。初期パスワードは AWS の `<name>-<environment>/ADMIN_PASSWORD` または Azure の実行用 Vault の `admin-password` にある。`auth.provider` が `"felix"` のアプリは[公開クライアントの手動登録](#公開クライアントを手動で登録する)に従う。
 
 従来の `"oidc"` ではアプリごとにクライアントを作成し、コールバックを `https://<アプリのホスト名>/auth/callback` に設定する。
 

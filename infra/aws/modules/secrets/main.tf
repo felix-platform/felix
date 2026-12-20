@@ -8,9 +8,8 @@ resource "random_id" "admin" {
 }
 
 locals {
-  idp          = toset(var.felix_auth || var.public_client ? [] : ["IDP_ISSUER", "IDP_CLIENT_ID", "IDP_CLIENT_SECRET"])
-  smtp         = toset(var.felix_auth && var.production ? ["SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM"] : [])
-  registration = var.felix_auth && var.enable_client_registration ? toset(["FELIX_DEPLOY_TOKEN"]) : toset([])
+  idp  = toset(var.felix_auth || var.public_client ? [] : ["IDP_ISSUER", "IDP_CLIENT_ID", "IDP_CLIENT_SECRET"])
+  smtp = toset(var.felix_auth && var.production ? ["SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM"] : [])
   generated = merge({
     DATABASE_URL          = var.database_urls.app
     MIGRATOR_DATABASE_URL = var.database_urls.migrate
@@ -22,7 +21,7 @@ locals {
 }
 
 resource "aws_secretsmanager_secret" "app" {
-  for_each = setunion(local.idp, local.smtp, local.registration, local.generated_keys)
+  for_each = setunion(local.idp, local.smtp, local.generated_keys)
   name     = "${var.name}/${each.key}"
   tags     = var.tags
 }

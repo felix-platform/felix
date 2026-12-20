@@ -35,7 +35,7 @@ variable "postgres_sku" {
 }
 
 variable "felix_idp_issuer" {
-  description = "Set the public Felix Auth HTTPS origin for a managed application. Omit for legacy OIDC applications."
+  description = "Set the public Felix Auth HTTPS origin for a Felix SDK application. Omit for legacy OIDC applications."
   type        = string
   default     = null
   validation {

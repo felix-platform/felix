@@ -12,7 +12,6 @@ const createUsage =
 const usage =
   "felix <start|worker|generate|migrate|codegen|export-schema> [--config path] [--name migration]\n" +
   "felix <dev|build> [--config path]\n" +
-  "felix oauth2client get default [--json] [--config path]\n" +
   createUsage;
 
 function findUp(dir: string, name: string) {
@@ -50,7 +49,6 @@ async function main() {
     tokens: true,
     options: {
       config: { type: "string" },
-      json: { type: "boolean" },
       name: { type: "string" },
       email: { type: "string" },
       role: { type: "string" },
@@ -63,11 +61,6 @@ async function main() {
     return;
   }
   const { email, name, role } = values;
-  const readClient =
-    command === "oauth2client" &&
-    action === "get" &&
-    positionals[2] === "default";
-  if (values.json && !readClient) throw Error(usage);
   let user: UserInput | undefined;
   if (command === "user") {
     if (
@@ -82,7 +75,7 @@ async function main() {
       throw Error(createUsage);
     user = { email, name, role };
   } else if (
-    positionals.length !== (readClient ? 3 : 1) ||
+    positionals.length !== 1 ||
     (name !== undefined && command !== "generate") ||
     email !== undefined ||
     role !== undefined
@@ -101,11 +94,6 @@ async function main() {
   async function loadConfig(): Promise<ReturnType<typeof defineConfig>> {
     return (await import(pathToFileURL(file).href)).default;
   }
-  if (readClient) {
-    const client = await (await loadConfig()).publicClient();
-    console.log(values.json ? JSON.stringify(client) : client.clientId);
-    return;
-  }
   if (command === "dev" || command === "build") {
     const config = await loadConfig();
     const webDir = resolve(cwd, config.webDir);
@@ -122,6 +110,7 @@ async function main() {
       "LANG",
       "CI",
       "API_PORT",
+      "APP_ORIGIN",
     ])
       if (process.env[key]) env[key] = process.env[key];
     if (command === "build") {
@@ -129,13 +118,6 @@ async function main() {
       return;
     }
     const vite = executable(webDir, "vite");
-    const client = await config.publicClient("local");
-    console.log(
-      "Felix Auth",
-      client.name,
-      client.clientId,
-      client.redirectURIs[0],
-    );
     const api = await config.run("start", file);
     if (!api) throw Error("Felix API failed to start");
     const address = api.address();

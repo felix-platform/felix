@@ -2,6 +2,10 @@
 set -euo pipefail
 
 : "${TF_VAR_deployment:?Set AZURE_DEPLOYMENT for this environment}"
+if jq -e '.felix_idp_issuer != null' <<< "$TF_VAR_deployment" >/dev/null; then
+  [[ "${TF_VAR_felix_idp_client_id:-}" =~ ^[a-zA-Z0-9_-]{8,128}$ ]] ||
+    { echo "Set FELIX_IDP_CLIENT_ID in the target GitHub Environment" >&2; exit 1; }
+fi
 [[ "$APP_NAME" =~ ^[a-z][a-z0-9]{1,9}$ ]]
 [[ "$TARGET" == staging || "$TARGET" == production ]]
 [[ "$TF_STATE_STORAGE" =~ ^[a-z0-9]{3,24}$ ]]

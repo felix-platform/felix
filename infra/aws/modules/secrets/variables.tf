@@ -1,8 +1,3 @@
-variable "enable_client_registration" {
-  type    = bool
-  default = false
-}
-
 variable "public_client" {
   type    = bool
   default = false

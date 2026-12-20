@@ -5,14 +5,12 @@ import {
   type providers,
   type VerifiedClaims,
 } from "../auth/index.js";
-import type { ManagedAuth } from "../auth/managed.js";
+import type { FelixAuth } from "../auth/felix.js";
 import { createResourceAuth } from "../auth/resource.js";
 import type { resolveAuthTables, UserProfile } from "./tableRegistry.js";
 
 export type AuthTables = ReturnType<typeof resolveAuthTables>;
-export type AuthConfig = (
-  { provider: keyof typeof providers } | ManagedAuth
-) & {
+export type AuthConfig = ({ provider: keyof typeof providers } | FelixAuth) & {
   userProfile: UserProfile;
   registrationMessage?: string;
   hooks?: {
@@ -45,7 +43,7 @@ export function databaseAuth(
     return matches.length === 1 && matches[0].role ? matches[0] : undefined;
   }
   if (config.provider === "felix")
-    return createResourceAuth(appId, config, registrationMessage, findByEmail);
+    return createResourceAuth(config, registrationMessage, findByEmail);
   const beforeLogin = hooks?.beforeLogin;
   return createAuth({
     appId,

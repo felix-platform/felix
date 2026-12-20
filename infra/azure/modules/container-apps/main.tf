@@ -4,7 +4,10 @@ locals {
   backend = "${local.target.registry}/backend@${var.backend_digest}"
   api_environment = merge(
     local.auth ? { ORIGIN = local.target.origin, DEPLOYMENT = local.target.environment } : { APP_ORIGIN = local.target.origin },
-    local.target.felix_idp_issuer == null ? {} : { FELIX_IDP_ISSUER = local.target.felix_idp_issuer }
+    local.target.felix_idp_issuer == null ? {} : {
+      FELIX_IDP_ISSUER    = local.target.felix_idp_issuer
+      FELIX_IDP_CLIENT_ID = var.felix_idp_client_id
+    }
   )
   auth_secrets = merge(
     {
@@ -12,7 +15,6 @@ locals {
       BETTER_AUTH_SECRET = "session-secret"
       ADMIN_PASSWORD     = "admin-password"
     },
-    local.target.enable_client_registration ? { FELIX_DEPLOY_TOKEN = "felix-deploy-token" } : {},
     local.target.environment == "production" ? {
       SMTP_HOST     = "smtp-host"
       SMTP_USER     = "smtp-user"
@@ -39,6 +41,10 @@ resource "azurerm_container_app" "api" {
   tags                         = local.target.tags
 
   lifecycle {
+    precondition {
+      condition     = local.target.felix_idp_issuer == null || can(regex("^[A-Za-z0-9_-]{8,128}$", var.felix_idp_client_id))
+      error_message = "Provide the public client ID issued in this environment's Felix Auth console."
+    }
     precondition {
       condition     = local.auth ? (!local.target.worker_enabled && var.web_digest == null) : var.web_digest != null
       error_message = "Felix Auth runs without web or worker containers. Applications require a web digest."

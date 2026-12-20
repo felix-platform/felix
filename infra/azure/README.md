@@ -6,9 +6,9 @@
 
 ## Felix Auth で公開クライアントを使う場合
 
-基盤の `felix_idp_issuer` に、この環境の認証サーバーの HTTPS オリジンを設定する。`deployment` 出力を更新し、[環境別の登録用キー](../auth/README.md#アプリの自動登録を有効にする)を用意する。GitHub Actions は対象環境のイメージ準備後、DB 移行の前にアプリを自動登録する。入れ子のワークフローを呼ぶ際は `secrets` で `FELIX_DEPLOY_TOKEN` を同名で明示的に渡す。
+基盤の `felix_idp_issuer` に、同じ環境の認証サーバーの HTTPS オリジンを設定する。基盤作成後に[管理画面でアプリを登録](../auth/README.md#公開クライアントを手動で登録する)し、GitHub Environment（`staging` と `production`）の Variables に公開 ID を `FELIX_IDP_CLIENT_ID` として保存する。GitHub Actions はこの値を `TF_VAR_felix_idp_client_id` でアプリの Terraform へ渡す。アプリ側のリリース用ルートで `variable "felix_idp_client_id" { type = string }` を定義し、アプリモジュールに `felix_idp_client_id = var.felix_idp_client_id` を渡す。
 
-API は `FELIX_IDP_ISSUER` と `APP_ORIGIN` を受け取り、`/auth/config` で公開 ID と発行元を返す。ヘルスチェックもこの URL を使う。以下の手動クライアント登録、ID・シークレット設定、`/auth/callback` は `felix_idp_issuer` を省略した従来の OIDC アプリにだけ適用する。
+API は `FELIX_IDP_ISSUER`、`FELIX_IDP_CLIENT_ID`、`APP_ORIGIN` を受け取り、`/auth/config` で公開 ID と発行元を返す。ヘルスチェックもこの URL を使う。以下のサーバーアプリの登録、ID・シークレット設定、`/auth/callback` は `felix_idp_issuer` を省略した従来の OIDC アプリにだけ適用する。
 
 ## モジュール構成
 

@@ -10,7 +10,6 @@ import { migrateDbos } from "./dbos.js";
 import type { WorkerConfig } from "./worker.js";
 import { dirname, resolve } from "node:path";
 import { once } from "node:events";
-import { oauth2Client } from "../auth/client.js";
 import { databaseAuth, type AuthConfig } from "./databaseAuth.js";
 import { createEngine, startServer } from "../engine/index.js";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -81,11 +80,6 @@ export function defineConfig(config: Config) {
   return {
     ...config.db,
     webDir,
-    async publicClient(mode: "read" | "local" = "read") {
-      if (auth.provider !== "felix")
-        throw Error('Set auth.provider to "felix" to use a public client');
-      return oauth2Client(name, auth, mode);
-    },
     async migrateDbos() {
       requireDatabase();
       if (!config.worker) return;

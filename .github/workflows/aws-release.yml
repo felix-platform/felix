@@ -1,10 +1,6 @@
 name: Release one AWS environment
 on:
   workflow_call:
-    secrets:
-      FELIX_DEPLOY_TOKEN:
-        description: Registration key from the target GitHub Environment for managed applications
-        required: false
     inputs:
       application:
         type: string
@@ -47,6 +43,7 @@ jobs:
       TF_INPUT: "false"
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
       TF_VAR_deployment: ${{ vars.AWS_DEPLOYMENT }}
+      TF_VAR_felix_idp_client_id: ${{ vars.FELIX_IDP_CLIENT_ID }}
     steps:
       - name: Check out the application
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -58,9 +55,7 @@ jobs:
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          sparse-checkout: |
-            infra/aws/scripts
-            infra/auth
+          sparse-checkout: infra/aws/scripts
           path: felix
           persist-credentials: false
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd
@@ -82,11 +77,6 @@ jobs:
           STAGING_BACKEND: ${{ inputs.backend }}
           STAGING_WEB: ${{ inputs.web }}
         run: bash ../felix/infra/aws/scripts/images.sh
-      - name: Register the application with this environment's Felix Auth
-        if: ${{ fromJSON(env.TF_VAR_deployment).felix_idp_issuer }}
-        env:
-          FELIX_DEPLOY_TOKEN: ${{ secrets.FELIX_DEPLOY_TOKEN }}
-        run: node ../felix/infra/auth/register-client.mjs
       - name: Migrate and roll out
         env:
           TF_VAR_backend_digest: ${{ steps.images.outputs.backend }}

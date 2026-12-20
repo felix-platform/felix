@@ -78,8 +78,7 @@ export default defineConfig({
 | `felix generate --name initial` | Drizzle Kit で移行 SQL を生成 |
 | `felix migrate` | SQL を適用。worker 設定があれば DBOS を初期化し、graphql.dbRole にキュー登録用の権限を付与 |
 | `felix user create --email admin@example.com --role ADMIN` | アプリの DB にメールとロールを事前登録 |
-| `felix oauth2client get default --json` | 登録済みの公開 ID と接続先を照会 |
-| `felix dev` | 開発用の公開クライアントを登録し、API と Vite を起動 |
+| `felix dev` | 登録済みの設定で API と Vite を起動 |
 | `felix build` | 認証への接続を行わず Vite でビルド |
 | `felix start` | 認証ミドルウェアと GraphQL API を起動 |
 | `felix worker` | Workflow と Schedule を読み込み、DBOS Worker を起動 |
@@ -106,10 +105,21 @@ auth: {
 
 アプリの `package.json` に `"dev": "felix dev"` を設定し、Vite の `/auth` と `/graphql` を `http://127.0.0.1:4080` に転送します。ポートを変える場合は `API_PORT` を使ってください。
 
-- ローカルでは PostgreSQL の初期化後に Felix Auth を `ORIGIN=http://localhost:4318` で起動し、同じ OS ユーザーで `npm run dev` を実行します。CLI がローカル用のキーで公開クライアントを登録し、API と開発サーバーを起動します。既定のアプリ URL は `http://127.0.0.1:5173` です。`felix dev` はクラウドに書き込めません。
-- ステージングと本番では、[Azure](infra/azure) または [AWS](infra/aws) の基盤に環境別の `felix_idp_issuer` を指定し、`deployment` 出力を GitHub Environment に登録します。登録用の `FELIX_DEPLOY_TOKEN` は [Felix Auth](infra/auth) と対象の GitHub Environment にだけ設定します。リリースのワークフローが環境・アプリ名・公開 URL を確認して登録し、失敗時には移行と配備を停止します。
-- 同じ発行元とアプリ名なら再実行時も ID は同じです。戻り先は `APP_ORIGIN` 直下の `/` 一つです。変更は登録成功時に確定し、その後の配備失敗で元に戻りません。発行元は環境ごとに分けてください。
-- API は `FELIX_IDP_ISSUER` と `APP_ORIGIN` から接続先を決めます。開発時に限り設定を省略できます。公開設定の確認には `npx felix oauth2client get default --json` が使えます。
+ローカル、ステージング、本番の各環境で管理者が一度だけアプリを登録します。ユーザーやロールはアプリ側で別途設定してください。
+
+1. 対象環境の Felix Auth 管理画面から「アプリケーション」→「アプリケーションを作成」を開き、「Felix SDK（公開クライアント）」を選択します。
+2. 任意の表示名と、そのアプリのトップページの URL を1件指定し、「作成」を押します。戻り先は `APP_ORIGIN` 直下の `/` です。認証サーバーとアプリには別のホスト名を使います。
+3. 発行された公開 ID を `FELIX_IDP_CLIENT_ID` に設定します。ローカルで Felix Auth を `ORIGIN=http://localhost:4318` で起動する場合の例です。管理画面の「.env をコピー」でアプリ側に貼り付けられます。
+
+```dotenv
+FELIX_IDP_ISSUER=http://localhost:4318
+FELIX_IDP_CLIENT_ID=<管理画面の公開クライアントID>
+APP_ORIGIN=http://127.0.0.1:5173
+```
+
+ローカルは DB の初期化後に `npm run dev` を実行します。API 起動時に ID が未設定ならエラーになります。ビルドや DB 移行に ID は不要です。クラウドでは [Azure](infra/azure) または [AWS](infra/aws) の基盤で `felix_idp_issuer` を指定し、対象の [GitHub Environment に公開 ID を設定](infra/auth/README.md#公開クライアントを手動で登録する)します。
+
+起動と配備は認証 DB へアプリを登録しません。URL を変更するときは管理画面で登録済みのアプリを編集します。ID は変わりません。
 
 #### フロントでログインする
 
@@ -124,7 +134,7 @@ await auth.handleCallback(); // ルーターの起動前に認可コードを交
 const res = await auth.fetch("/auth/me");
 ```
 
-ブラウザが同一オリジンの `GET /auth/config` から公開 ID と発行元を読みます。API で取得結果を最大60秒キャッシュします。同じ Web イメージをステージングと本番で使えます。
+ブラウザが同一オリジンの `GET /auth/config` から公開 ID と発行元を読みます。API は設定された値を返します。同じ Web イメージをステージングと本番で使えます。
 
 ログインボタンから `auth.login()`、ログアウト時に `auth.logout()` を呼び出します。GraphQL の POST にも `auth.fetch` を使います。SDK は認可コードと PKCE、DPoP を使い、ブラウザの IndexedDB に鍵とトークンを保存し、有効期限が近づくと更新します。アプリで `client_secret` や `SESSION_SECRET` を用意する必要はありません。
 
@@ -481,8 +491,7 @@ packages/
 └── auth/
     ├── index.ts                    # ログイン・コールバック・ユーザー取得・ログアウトとセッション確認を処理する
     ├── email.ts                    # CLI とログインでメールアドレスを検証し、表記をそろえる
-    ├── client.ts                   # ローカルの公開クライアントを登録し、環境ごとの公開設定を照会する
-    ├── managed.ts                  # Felix Auth とアプリの URL を検証する
+    ├── felix.ts                    # Felix Auth の公開 ID と両方の URL を検証する
     ├── resource.ts                 # トークンと DPoP 証明を Felix Auth に照会し、利用者を特定する
     ├── oidc.ts                     # 接続先を検証し、IdP と通信する OIDC クライアントを作る
     └── tokens.ts                   # セッション JWT の署名・検証とログイン中の一時データの暗号化・復号を行う

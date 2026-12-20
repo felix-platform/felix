@@ -6,9 +6,9 @@ Felix アプリを Amazon ECS on Fargate と Amazon RDS for PostgreSQL に配置
 
 ## Felix Auth で公開クライアントを使う場合
 
-基盤の `felix_idp_issuer` に、この環境の認証サーバーの HTTPS オリジンを設定する。`deployment` 出力を更新し、[環境別の登録用キー](../auth/README.md#アプリの自動登録を有効にする)を用意する。GitHub Actions は対象環境のイメージ準備後、DB 移行の前にアプリを自動登録する。入れ子のワークフローを呼ぶ際は `secrets` で `FELIX_DEPLOY_TOKEN` を同名で明示的に渡す。
+基盤の `felix_idp_issuer` に、同じ環境の認証サーバーの HTTPS オリジンを設定する。基盤作成後に[管理画面でアプリを登録](../auth/README.md#公開クライアントを手動で登録する)し、GitHub Environment（`aws-staging` と `aws-production`）の Variables に公開 ID を `FELIX_IDP_CLIENT_ID` として保存する。GitHub Actions はこの値を `TF_VAR_felix_idp_client_id` でアプリの Terraform へ渡す。アプリ側のリリース用ルートで `variable "felix_idp_client_id" { type = string }` を定義し、アプリモジュールに `felix_idp_client_id = var.felix_idp_client_id` を渡す。
 
-API は `FELIX_IDP_ISSUER` と `APP_ORIGIN` を受け取り、`/auth/config` で公開 ID と発行元を返す。ヘルスチェックもこの URL を使う。以下の手動クライアント登録、ID・シークレット設定、`/auth/callback` は `felix_idp_issuer` を省略した従来の OIDC アプリにだけ適用する。
+API は `FELIX_IDP_ISSUER`、`FELIX_IDP_CLIENT_ID`、`APP_ORIGIN` を受け取り、`/auth/config` で公開 ID と発行元を返す。ヘルスチェックもこの URL を使う。以下のサーバーアプリの登録、ID・シークレット設定、`/auth/callback` は `felix_idp_issuer` を省略した従来の OIDC アプリにだけ適用する。
 
 ## 基盤を作る
 
@@ -56,7 +56,7 @@ output "deployment" {
 ### コンテナの契約
 
 - ルート Dockerfile に `web` と `aws-backend` ターゲットを用意する。バックエンドは Linux AMD64 で、既定コマンドが API を起動する。DB URL は `sslmode=verify-full` と `sslrootcert=/etc/felix/rds.pem` を使う。[RDS の公開 CA バンドル](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html)をバックエンドのこのパスに読み取り可能な状態で配置する。
-- Web にシークレットを渡さない。API は `APP_ORIGIN` と実行用 `DATABASE_URL` を使う。Felix Auth では `FELIX_IDP_ISSUER`、従来の OIDC では `SESSION_SECRET` と `IDP_ISSUER`、`IDP_CLIENT_ID`、`IDP_CLIENT_SECRET` を使う。後者3つの値は公開前に運用担当者が Secrets Manager に登録する。
+- Web にシークレットを渡さない。API は `APP_ORIGIN` と実行用 `DATABASE_URL` を使う。Felix Auth では `FELIX_IDP_ISSUER` と `FELIX_IDP_CLIENT_ID`、従来の OIDC では `SESSION_SECRET` と `IDP_ISSUER`、`IDP_CLIENT_ID`、`IDP_CLIENT_SECRET` を使う。後者3つの値は公開前に運用担当者が Secrets Manager に登録する。
 - 移行タスクには `DATABASE_URL` として `felix_migrator` の URL と、`RUNTIME_DATABASE_URL` として `felix_runtime` 用の URL を渡す。アプリのコマンドでマイグレーション、実行用ログインの作成と権限付与、初期マスターの反映を行う。
 - Worker は実行用 `DATABASE_URL` だけを受け取り、`node node_modules/.bin/felix worker` で起動する。成果物の保存先は `worker_output_path`（既定 `/app/apps/api/output`）。EFS アクセスポイントの UID と GID は 1000。
 

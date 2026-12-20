@@ -1,13 +1,15 @@
-export type ManagedAuth = {
+export type FelixAuth = {
   provider: "felix";
+  clientId?: string;
   issuer?: string;
   origin?: string;
 };
 
-export function managedEndpoints(name: string, config: ManagedAuth) {
-  if (!/^[a-z][a-z0-9_-]{0,62}$/.test(name))
+export function felixSettings(config: FelixAuth) {
+  const clientId = config.clientId ?? process.env.FELIX_IDP_CLIENT_ID;
+  if (typeof clientId !== "string" || !/^[A-Za-z0-9_-]{8,128}$/.test(clientId))
     throw Error(
-      "Felix Auth requires an application name of up to 63 characters",
+      "Felix Auth の管理画面でアプリを登録し、公開クライアント ID を FELIX_IDP_CLIENT_ID に設定してください。",
     );
   function endpoint(value: string, key: string) {
     if (!value || value.length > 512 || !URL.canParse(value))
@@ -42,6 +44,6 @@ export function managedEndpoints(name: string, config: ManagedAuth) {
   return {
     origin: app.origin,
     issuer: auth.origin,
-    app: name,
+    clientId,
   };
 }

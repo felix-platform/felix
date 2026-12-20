@@ -1,16 +1,14 @@
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
-import { managedEndpoints, type ManagedAuth } from "./managed.js";
-import { oauth2Client } from "./client.js";
+import { felixSettings, type FelixAuth } from "./felix.js";
 import { normalizeEmail } from "./email.js";
 
 export function createResourceAuth<User extends { id: string; role: string }>(
-  name: string,
-  config: ManagedAuth,
+  config: FelixAuth,
   registrationMessage: string,
   findUser: (email: string) => Promise<User | undefined>,
 ) {
-  const { origin, issuer, app } = managedEndpoints(name, config);
+  const { origin, issuer, clientId } = felixSettings(config);
   const middleware = createMiddleware<{ Variables: { user: User } }>(
     async (c, next) => {
       c.header("Cache-Control", "no-store");
@@ -35,7 +33,7 @@ export function createResourceAuth<User extends { id: string; role: string }>(
           dpop: proof,
           "content-type": "application/json",
         },
-        body: JSON.stringify({ app, origin, path }),
+        body: JSON.stringify({ clientId, origin, path }),
       }).catch(() => null);
       if (!res || res.status >= 500 || res.status === 429)
         return c.body(null, 503);
@@ -51,23 +49,10 @@ export function createResourceAuth<User extends { id: string; role: string }>(
     },
   );
   const routes = new Hono();
-  // The web image is promoted unchanged. Resolve the public ID on this API's
-  // origin, never from a Host header, and retry failed lookups on the next call.
-  let pending: ReturnType<typeof oauth2Client> | undefined;
-  let validUntil = 0;
-  routes.get("/config", async (c) => {
+  // The same web image can use the public client configured for each environment.
+  routes.get("/config", (c) => {
     c.header("Cache-Control", "no-store");
-    try {
-      if (!pending || Date.now() >= validUntil) {
-        validUntil = Date.now() + 60000;
-        pending = oauth2Client(app, { provider: "felix", issuer, origin });
-      }
-      const client = await pending;
-      return c.json({ clientId: client.clientId, issuer });
-    } catch {
-      pending = undefined;
-      return c.body(null, 503);
-    }
+    return c.json({ clientId, issuer });
   });
   routes.get("/me", middleware, (c) => c.json(c.get("user")));
   return { origin, routes, middleware };

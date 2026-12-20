@@ -27,6 +27,12 @@ variable "deployment" {
   })
 }
 
+variable "felix_idp_client_id" {
+  description = "Public client ID issued manually in this environment's Felix Auth console."
+  type        = string
+  default     = null
+}
+
 variable "backend_digest" {
   type = string
   validation {
