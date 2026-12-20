@@ -4,6 +4,12 @@
 
 顧客の Azure サブスクリプションに Felix アプリを配置する。Terraform 1.11 以上を使い、呼び出し側で AzureRM 4.x のプロバイダーと state の保存先を設定する。実行例は [felix-sample-app](https://github.com/felix-platform/felix-sample-app) を参照。
 
+## Felix Auth で公開クライアントを使う場合
+
+基盤の `felix_idp_issuer` に、この環境の認証サーバーの HTTPS オリジンを設定する。`deployment` 出力を更新し、[環境別の登録用キー](../auth/README.md#アプリの自動登録を有効にする)を用意する。GitHub Actions は対象環境のイメージ準備後、DB 移行の前にアプリを自動登録する。入れ子のワークフローを呼ぶ際は `secrets` で `FELIX_DEPLOY_TOKEN` を同名で明示的に渡す。
+
+API は `FELIX_IDP_ISSUER` と `APP_ORIGIN` を受け取り、`/auth/config` で公開 ID と発行元を返す。ヘルスチェックもこの URL を使う。以下の手動クライアント登録、ID・シークレット設定、`/auth/callback` は `felix_idp_issuer` を省略した従来の OIDC アプリにだけ適用する。
+
 ## モジュール構成
 
 [基盤の main.tf](main.tf) は環境ごとの名前と設定を決め、リソースグループ、共通の Container Apps 環境、API・Worker・移行ジョブ用のマネージド ID を管理する。基盤から次の6モジュールを呼び出す。
@@ -84,8 +90,8 @@ jobs:
 
 ## イメージと権限の契約
 
-- 各環境の ACR に `web`、`backend` を登録し、`sha256:` で始まるダイジェストを渡す。Web は 8080 番で配信し、`/auth/*` と `/graphql` を API に中継する。`/auth/me` が未ログインでも HTTP 200 を返すと準備完了になる。
+- 各環境の ACR に `web`、`backend` を登録し、`sha256:` で始まるダイジェストを渡す。Web は 8080 番で配信し、`/auth/*` と `/graphql` を API に中継する。Felix Auth は `/auth/config`、従来の OIDC は `/auth/me` が HTTP 200 を返すと準備完了になる。
 - `backend` の既定コマンドで API が起動する。Worker は同一イメージの `node node_modules/.bin/felix worker` を実行する。出力先は `worker_output_path` にマウントする。Azure Files はアプリ用サブネットから利用する。
-- API の Key Vault に `idp-issuer`、`idp-client-id`、`idp-client-secret` を別途設定する。API のセッション鍵は環境ごとに生成する。Worker の読み取り権限は実行用の `database-url` に限定する。
+- 従来の OIDC の場合のみ API の Key Vault に `idp-issuer`、`idp-client-id`、`idp-client-secret` を別途設定する。API のセッション鍵は環境ごとに生成する。Worker の読み取り権限は実行用の `database-url` に限定する。
 - Job の `DATABASE_URL` は管理用 Vault の `felix_migrator`、`RUNTIME_DATABASE_URL` は `felix_runtime` 用。Job の `command` でアプリ固有のマイグレーション、実行用ログインの作成と権限設定、マスター投入を行う。通常の API と Worker は後者の URL だけを `DATABASE_URL` で受け取る。
 - 基盤作成の実行者は固定し、ロール割り当てを作成する権限も用意する。基盤 state は DB パスワード、セッション鍵、ストレージキーを含む。環境別の非公開バックエンドでアクセス制御し、リリース用 ID と分離する。出力の `deployment` に秘密値は含めない。

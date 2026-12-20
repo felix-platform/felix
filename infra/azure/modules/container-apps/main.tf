@@ -2,27 +2,33 @@ locals {
   target  = var.deployment
   auth    = local.target.felix_auth
   backend = "${local.target.registry}/backend@${var.backend_digest}"
-  api_environment = local.auth ? {
-    ORIGIN     = local.target.origin
-    DEPLOYMENT = local.target.environment
-  } : { APP_ORIGIN = local.target.origin }
-  auth_secrets = merge({
-    DATABASE_URL       = "database-url"
-    BETTER_AUTH_SECRET = "session-secret"
-    ADMIN_PASSWORD     = "admin-password"
-    }, local.target.environment == "production" ? {
-    SMTP_HOST     = "smtp-host"
-    SMTP_USER     = "smtp-user"
-    SMTP_PASSWORD = "smtp-password"
-    SMTP_FROM     = "smtp-from"
-  } : {})
-  api_secrets = local.auth ? local.auth_secrets : {
-    DATABASE_URL      = "database-url"
-    IDP_ISSUER        = "idp-issuer"
-    IDP_CLIENT_ID     = "idp-client-id"
-    IDP_CLIENT_SECRET = "idp-client-secret"
-    SESSION_SECRET    = "session-secret"
-  }
+  api_environment = merge(
+    local.auth ? { ORIGIN = local.target.origin, DEPLOYMENT = local.target.environment } : { APP_ORIGIN = local.target.origin },
+    local.target.felix_idp_issuer == null ? {} : { FELIX_IDP_ISSUER = local.target.felix_idp_issuer }
+  )
+  auth_secrets = merge(
+    {
+      DATABASE_URL       = "database-url"
+      BETTER_AUTH_SECRET = "session-secret"
+      ADMIN_PASSWORD     = "admin-password"
+    },
+    local.target.enable_client_registration ? { FELIX_DEPLOY_TOKEN = "felix-deploy-token" } : {},
+    local.target.environment == "production" ? {
+      SMTP_HOST     = "smtp-host"
+      SMTP_USER     = "smtp-user"
+      SMTP_PASSWORD = "smtp-password"
+      SMTP_FROM     = "smtp-from"
+    } : {}
+  )
+  api_secrets = local.auth ? local.auth_secrets : merge(
+    { DATABASE_URL = "database-url" },
+    local.target.felix_idp_issuer != null ? {} : {
+      IDP_ISSUER        = "idp-issuer"
+      IDP_CLIENT_ID     = "idp-client-id"
+      IDP_CLIENT_SECRET = "idp-client-secret"
+      SESSION_SECRET    = "session-secret"
+    }
+  )
 }
 
 resource "azurerm_container_app" "api" {
@@ -82,7 +88,7 @@ resource "azurerm_container_app" "api" {
         readiness_probe {
           transport               = "HTTP"
           port                    = 8080
-          path                    = "/auth/me"
+          path                    = local.target.felix_idp_issuer == null ? "/auth/me" : "/auth/config"
           interval_seconds        = 5
           failure_count_threshold = 12
         }

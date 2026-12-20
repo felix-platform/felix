@@ -137,7 +137,7 @@ resource "azapi_update_resource" "release" {
         lookup(local.settings, "DEPLOYMENT", "") == var.target.environment &&
         alltrue([for key in ["PGHOST", "PGDATABASE", "PGUSER"] : try(length(local.settings[key]) > 0, false)]) &&
         length(setsubtract(local.required, keys(local.references))) == 0 &&
-        length(setsubtract(keys(local.references), setunion(local.required, ["PG_CA_CERT"]))) == 0 &&
+        length(setsubtract(keys(local.references), setunion(local.required, ["PG_CA_CERT", "FELIX_DEPLOY_TOKEN"]))) == 0 &&
         length(setsubtract(values(local.references), local.host.secrets)) == 0 &&
         length(setsubtract(local.host.variables, concat(keys(local.env), keys(local.references)))) == 0
       )

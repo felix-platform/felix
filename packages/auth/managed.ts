@@ -1,7 +1,7 @@
 export type ManagedAuth = {
   provider: "felix";
-  issuer: string;
-  origin: string;
+  issuer?: string;
+  origin?: string;
 };
 
 export function managedEndpoints(name: string, config: ManagedAuth) {
@@ -22,8 +22,14 @@ export function managedEndpoints(name: string, config: ManagedAuth) {
       throw Error("Invalid " + key);
     return url;
   }
-  const app = endpoint(config.origin, "auth.origin");
-  const auth = endpoint(config.issuer, "auth.issuer");
+  const app = endpoint(
+    config.origin ?? process.env.APP_ORIGIN ?? "http://127.0.0.1:5173",
+    "auth.origin",
+  );
+  const auth = endpoint(
+    config.issuer ?? process.env.FELIX_IDP_ISSUER ?? "http://localhost:4318",
+    "auth.issuer",
+  );
   if (auth.protocol !== app.protocol || auth.hostname === app.hostname)
     throw Error(
       "Felix Auth and the application need distinct hosts with the same protocol",

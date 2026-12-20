@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { managedEndpoints, type ManagedAuth } from "./managed.js";
+import { oauth2Client } from "./client.js";
 import { normalizeEmail } from "./email.js";
 
 export function createResourceAuth<User extends { id: string; role: string }>(
@@ -50,6 +51,24 @@ export function createResourceAuth<User extends { id: string; role: string }>(
     },
   );
   const routes = new Hono();
+  // The web image is promoted unchanged. Resolve the public ID on this API's
+  // origin, never from a Host header, and retry failed lookups on the next call.
+  let pending: ReturnType<typeof oauth2Client> | undefined;
+  let validUntil = 0;
+  routes.get("/config", async (c) => {
+    c.header("Cache-Control", "no-store");
+    try {
+      if (!pending || Date.now() >= validUntil) {
+        validUntil = Date.now() + 60000;
+        pending = oauth2Client(app, { provider: "felix", issuer, origin });
+      }
+      const client = await pending;
+      return c.json({ clientId: client.clientId, issuer });
+    } catch {
+      pending = undefined;
+      return c.body(null, 503);
+    }
+  });
   routes.get("/me", middleware, (c) => c.json(c.get("user")));
   return { origin, routes, middleware };
 }

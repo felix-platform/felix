@@ -1,12 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { managedEndpoints, type ManagedAuth } from "../auth/managed.js";
-
-export type Frontend = {
-  clientId: `VITE_${string}`;
-  issuer: `VITE_${string}`;
-};
+import { managedEndpoints, type ManagedAuth } from "./managed.js";
 
 type PublicClient = {
   name: "default";
@@ -15,48 +10,38 @@ type PublicClient = {
   redirectURIs: string[];
 };
 
-async function credential(issuer: string) {
-  if (
-    issuer === "http://localhost:4318" ||
-    issuer === "http://127.0.0.1:4318"
-  ) {
-    const home = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
-    const path = join(home, "felix", new URL(issuer).hostname + "-4318.token");
-    return (await readFile(path, "utf8").catch(() => "")).trim();
-  }
-  // Never offer a developer or CI credential to a different issuer from a config.
-  if (
-    !issuer.startsWith("https://") ||
-    process.env.FELIX_DEPLOY_ISSUER !== issuer
-  )
-    return;
-  return process.env.FELIX_DEPLOY_TOKEN;
+async function localKey(issuer: string) {
+  if (issuer !== "http://localhost:4318" && issuer !== "http://127.0.0.1:4318")
+    throw Error("felix dev はローカルの Felix Auth 専用です。");
+  const home = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
+  const path = join(home, "felix", new URL(issuer).hostname + "-4318.token");
+  const key = (await readFile(path, "utf8").catch(() => "")).trim();
+  if (!/^[A-Za-z0-9_-]{43,128}$/.test(key))
+    throw Error(
+      "同じ OS ユーザーでローカルの Felix Auth を起動してください。 " + issuer,
+    );
+  return key;
 }
 
 export async function oauth2Client(
   name: string,
   config: ManagedAuth,
-  deploy: boolean,
+  mode: "read" | "local" = "read",
 ): Promise<PublicClient> {
   const { origin, issuer, app } = managedEndpoints(name, config);
-  const url = new URL(
-    deploy ? "/api/felix/deploy" : "/api/felix/client",
-    issuer,
-  );
+  const url = new URL("/api/felix/client", issuer);
   const request: RequestInit = {
     redirect: "error",
     signal: AbortSignal.timeout(15000),
   };
-  if (deploy) {
-    const token = await credential(issuer);
-    if (!token || !/^[A-Za-z0-9_-]{43,128}$/.test(token))
-      throw Error("Felix Auth のデプロイ権限を確認してください。 " + issuer);
+  if (mode === "local") {
+    const token = await localKey(issuer);
     request.method = "POST";
     request.headers = {
       authorization: "Bearer " + token,
       "content-type": "application/json",
     };
-    request.body = JSON.stringify({ app, origin });
+    request.body = JSON.stringify({ app, origin, environment: "local" });
   } else {
     url.search = new URLSearchParams({ app, origin }).toString();
   }
@@ -64,9 +49,9 @@ export async function oauth2Client(
     throw Error("Felix Auth に接続できません。 " + issuer);
   });
   if (!res.ok) {
-    if (res.status === 404 && !deploy)
+    if (res.status === 404 && mode === "read")
       throw Error(
-        "有効な公開クライアントがありません。felix deploy を実行してください。",
+        "有効な公開クライアントがありません。ローカルは npm run dev、クラウドは GitHub Actions の登録状況を確認してください。",
       );
     throw Error(
       "Felix Auth の設定を確認してください。 " +
@@ -94,15 +79,4 @@ export async function oauth2Client(
     issuer,
     redirectURIs: [origin + "/"],
   };
-}
-
-export function validateFrontend(names: Frontend) {
-  if (
-    !/^VITE_[A-Z0-9_]+$/.test(names.clientId) ||
-    !/^VITE_[A-Z0-9_]+$/.test(names.issuer) ||
-    names.clientId === names.issuer
-  )
-    throw Error(
-      "Set separate VITE_ names for frontend.clientId and frontend.issuer",
-    );
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -11,7 +11,7 @@ const createUsage =
   "felix user create --email <email> --role <code> [--name <name>] [--config path]";
 const usage =
   "felix <start|worker|generate|migrate|codegen|export-schema> [--config path] [--name migration]\n" +
-  "felix <deploy|dev|build> [--config path]\n" +
+  "felix <dev|build> [--config path]\n" +
   "felix oauth2client get default [--json] [--config path]\n" +
   createUsage;
 
@@ -25,15 +25,19 @@ function findUp(dir: string, name: string) {
   }
 }
 
+function executable(cwd: string, name: string) {
+  const path = findUp(cwd, "node_modules/.bin/" + name);
+  if (!path) throw Error(name + " is not installed. Run npm ci.");
+  return path;
+}
+
 function tool(
   cwd: string,
   name: string,
   args: string[],
   env?: NodeJS.ProcessEnv,
 ) {
-  const path = findUp(cwd, "node_modules/.bin/" + name);
-  if (!path) throw Error(name + " is not installed. Run npm ci.");
-  execFileSync(process.execPath, [path, ...args], {
+  execFileSync(process.execPath, [executable(cwd, name), ...args], {
     cwd,
     env,
     stdio: "inherit",
@@ -97,53 +101,60 @@ async function main() {
   async function loadConfig(): Promise<ReturnType<typeof defineConfig>> {
     return (await import(pathToFileURL(file).href)).default;
   }
-  if (
-    readClient ||
-    command === "deploy" ||
-    command === "dev" ||
-    command === "build"
-  ) {
+  if (readClient) {
+    const client = await (await loadConfig()).publicClient();
+    console.log(values.json ? JSON.stringify(client) : client.clientId);
+    return;
+  }
+  if (command === "dev" || command === "build") {
     const config = await loadConfig();
-    if ((command === "dev" || command === "build") && !config.frontend)
-      throw Error("Configure frontend before running felix dev or build");
-    const client = await config.publicClient(command === "deploy");
-    if (readClient) {
-      console.log(values.json ? JSON.stringify(client) : client.clientId);
+    const webDir = resolve(cwd, config.webDir);
+    const env: NodeJS.ProcessEnv = {};
+    // Do not forward API credentials to the web toolchain.
+    for (const key of [
+      "PATH",
+      "HOME",
+      "USERPROFILE",
+      "TMPDIR",
+      "TEMP",
+      "TMP",
+      "SystemRoot",
+      "LANG",
+      "CI",
+      "API_PORT",
+    ])
+      if (process.env[key]) env[key] = process.env[key];
+    if (command === "build") {
+      tool(webDir, "vite", ["build"], env);
       return;
     }
+    const vite = executable(webDir, "vite");
+    const client = await config.publicClient("local");
     console.log(
       "Felix Auth",
       client.name,
       client.clientId,
       client.redirectURIs[0],
     );
-    if (config.frontend) {
-      // Build with the declared public variables only. Never forward database
-      // credentials, deploy tokens or other backend settings to Vite.
-      const env: NodeJS.ProcessEnv = {
-        [config.frontend.clientId]: client.clientId,
-        [config.frontend.issuer]: client.issuer,
-      };
-      for (const key of [
-        "PATH",
-        "HOME",
-        "USERPROFILE",
-        "TMPDIR",
-        "TEMP",
-        "TMP",
-        "SystemRoot",
-        "LANG",
-        "CI",
-        "API_PORT",
-      ])
-        if (process.env[key]) env[key] = process.env[key];
-      tool(
-        resolve(cwd, config.webDir),
-        "vite",
-        command === "dev" ? [] : ["build"],
-        env,
-      );
-    }
+    const api = await config.run("start", file);
+    if (!api) throw Error("Felix API failed to start");
+    const address = api.address();
+    if (address && typeof address !== "string")
+      env.API_PORT = String(address.port);
+    const web = spawn(process.execPath, [vite], {
+      cwd: webDir,
+      env,
+      stdio: "inherit",
+    });
+    api.once("close", () => web.kill());
+    web.once("error", (error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
+    web.once("close", (code) => {
+      if (code) process.exitCode = code;
+      if (api.listening) api.close();
+    });
     return;
   }
   if (user) {

@@ -19,13 +19,14 @@ terraform {
 variable "settings" {
   description = "Dedicated network, DNS and deployment target for one Felix Auth environment."
   type = object({
-    name           = optional(string, "auth")
-    environment    = string
-    account_id     = string
-    region         = optional(string, "ap-northeast-1")
-    vpc_cidr       = string
-    hostname       = string
-    hosted_zone_id = string
+    enable_client_registration = optional(bool, false)
+    name                       = optional(string, "auth")
+    environment                = string
+    account_id                 = string
+    region                     = optional(string, "ap-northeast-1")
+    vpc_cidr                   = string
+    hostname                   = string
+    hosted_zone_id             = string
     github = optional(object({
       repository         = string
       release_bucket     = string
@@ -42,13 +43,14 @@ provider "aws" {
 module "auth" {
   source = "../../aws"
 
-  felix_auth     = true
-  name           = var.settings.name
-  environment    = var.settings.environment
-  vpc_cidr       = var.settings.vpc_cidr
-  hostname       = var.settings.hostname
-  hosted_zone_id = var.settings.hosted_zone_id
-  github         = var.settings.github
+  felix_auth                 = true
+  enable_client_registration = var.settings.enable_client_registration
+  name                       = var.settings.name
+  environment                = var.settings.environment
+  vpc_cidr                   = var.settings.vpc_cidr
+  hostname                   = var.settings.hostname
+  hosted_zone_id             = var.settings.hosted_zone_id
+  github                     = var.settings.github
 }
 
 output "deployment" {

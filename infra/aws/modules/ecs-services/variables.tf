@@ -1,16 +1,17 @@
 variable "deployment" {
   description = "Non-secret deployment output from the Felix AWS foundation."
   type = object({
-    felix_auth     = optional(bool, false)
-    name           = string
-    environment    = string
-    region         = string
-    registry       = string
-    origin         = string
-    cluster        = string
-    subnets        = list(string)
-    target_group   = string
-    worker_enabled = bool
+    felix_auth       = optional(bool, false)
+    felix_idp_issuer = optional(string)
+    name             = string
+    environment      = string
+    region           = string
+    registry         = string
+    origin           = string
+    cluster          = string
+    subnets          = list(string)
+    target_group     = string
+    worker_enabled   = bool
     tasks = map(object({
       execution_role = string
       security_group = string

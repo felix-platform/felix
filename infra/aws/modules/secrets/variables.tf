@@ -1,3 +1,13 @@
+variable "enable_client_registration" {
+  type    = bool
+  default = false
+}
+
+variable "public_client" {
+  type    = bool
+  default = false
+}
+
 variable "felix_auth" {
   type    = bool
   default = false

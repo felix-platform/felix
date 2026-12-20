@@ -4,10 +4,10 @@ locals {
   target = var.deployment
   auth   = local.target.felix_auth
   task   = local.target.tasks[var.workload]
-  api_environment = local.auth ? {
-    ORIGIN     = local.target.origin
-    DEPLOYMENT = local.target.environment
-  } : { APP_ORIGIN = local.target.origin }
+  api_environment = merge(
+    local.auth ? { ORIGIN = local.target.origin, DEPLOYMENT = local.target.environment } : { APP_ORIGIN = local.target.origin },
+    local.target.felix_idp_issuer == null ? {} : { FELIX_IDP_ISSUER = local.target.felix_idp_issuer }
+  )
   logs = {
     logDriver = "awslogs"
     options = {
@@ -65,6 +65,10 @@ resource "aws_ecs_task_definition" "task" {
 
   lifecycle {
     create_before_destroy = true
+    precondition {
+      condition     = !local.api || local.target.felix_idp_issuer == null || (length(local.task.secrets) == 1 && contains(keys(local.task.secrets), "DATABASE_URL"))
+      error_message = "A managed application API only needs DATABASE_URL. Refresh the AWS deployment output."
+    }
     precondition {
       condition     = local.auth ? (!local.target.worker_enabled && !local.worker && var.web_digest == null && var.command == null) : (!local.api || var.web_digest != null)
       error_message = "Felix Auth runs alone with its built-in commands. Application API tasks require a web digest."

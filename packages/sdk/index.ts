@@ -10,7 +10,7 @@ import { migrateDbos } from "./dbos.js";
 import type { WorkerConfig } from "./worker.js";
 import { dirname, resolve } from "node:path";
 import { once } from "node:events";
-import { oauth2Client, validateFrontend, type Frontend } from "./deploy.js";
+import { oauth2Client } from "../auth/client.js";
 import { databaseAuth, type AuthConfig } from "./databaseAuth.js";
 import { createEngine, startServer } from "../engine/index.js";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -27,7 +27,6 @@ type Config = {
   };
   graphql: EngineConfig;
   webDir?: string;
-  frontend?: Frontend;
   worker?: Omit<WorkerConfig, "name">;
   server?: { port?: number };
 };
@@ -45,9 +44,6 @@ export function defineConfig(config: Config) {
     throw Error("auth.hooks.beforeLogin must be a function");
   if (auth.provider === "felix" && auth.hooks?.beforeLogin)
     throw Error("beforeLogin requires the server-side oidc provider");
-  if (config.frontend && auth.provider !== "felix")
-    throw Error('frontend requires auth.provider "felix"');
-  if (config.frontend) validateFrontend(config.frontend);
   const profile = auth.userProfile;
   if (
     typeof profile?.usernameField !== "string" ||
@@ -85,11 +81,10 @@ export function defineConfig(config: Config) {
   return {
     ...config.db,
     webDir,
-    frontend: config.frontend,
-    async publicClient(deploy = false) {
+    async publicClient(mode: "read" | "local" = "read") {
       if (auth.provider !== "felix")
         throw Error('Set auth.provider to "felix" to use a public client');
-      return oauth2Client(name, auth, deploy);
+      return oauth2Client(name, auth, mode);
     },
     async migrateDbos() {
       requireDatabase();

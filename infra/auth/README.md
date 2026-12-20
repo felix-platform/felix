@@ -11,6 +11,17 @@
 
 API、管理画面、ログイン画面は1つのイメージで起動する。Worker、成果物ストレージ、別の Web コンテナは作らない。既存アプリの基盤や state は流用しない。この手順では空の DB を作成する。既存ユーザーの移行や接続アプリの切り替えは含まない。
 
+## アプリの自動登録を有効にする
+
+公開クライアントに対応した Felix Auth を使い、`0003_managed_clients` を先に適用する。従来の `v1.0.0` では登録できない。ステージングと本番ごとに認証サーバーを用意し、異なる登録用キーを作る（例 `openssl rand -hex 32`）。専用基盤では `settings.enable_client_registration = true` にして基盤の `deployment` 出力を更新する。既定では無効。
+
+- Azure はアプリ用 Key Vault の `felix-deploy-token` に保存する。既存 Container Apps を使う場合は `FELIX_DEPLOY_TOKEN` を事前にシークレット参照として追加する。既存ホストの更新はその参照を維持する。
+- AWS は基盤が用意した Secrets Manager の `<名前>-<環境>/FELIX_DEPLOY_TOKEN` に値を設定する。登録用キーの値を Terraform の変数や出力には含めない。
+
+同じキーを対象アプリの GitHub Environment の Secret `FELIX_DEPLOY_TOKEN` に登録する。Azure は `staging` と `production`、AWS は `aws-staging` と `aws-production`。発行元内のアプリを変更できるキーのため、環境の利用を信頼できるリリースブランチに限定し、本番には承認者を設定する。リポジトリ全体の Secret として共有しない。
+
+アプリ側は `felix_idp_issuer` にその環境の認証サーバーの HTTPS オリジンを設定する。アプリを配備すると、再利用ワークフローが [登録処理](register-client.mjs) を実行する。入力には環境の `deployment` 出力を使う。承認前の PR、ビルド、アプリのコンテナにはキーを渡さない。
+
 ## 1. 基盤を作成する
 
 Terraform 1.11 以上を使う。対象のクラウドを選び、以下の例を各ディレクトリの `staging.tfvars` に保存して値を置き換える。`production` には別のネットワーク、ホスト名、state を用意する。基盤 state に DB パスワード、初期管理者パスワード、署名用の秘密値が入るため、リリース用の ID からは読み取れない保存先を使う。
@@ -125,6 +136,8 @@ jobs:
 
 ## 4. アプリを接続する
 
-`deployment.origin` を開く。初回管理者は `admin@felix.test`。初期パスワードは AWS の `<name>-<environment>/ADMIN_PASSWORD` または Azure の実行用 Vault の `admin-password` にある。アプリごとにクライアントを作成し、コールバックを `https://<アプリのホスト名>/auth/callback` に設定する。
+`deployment.origin` を開く。初回管理者は `admin@felix.test`。初期パスワードは AWS の `<name>-<environment>/ADMIN_PASSWORD` または Azure の実行用 Vault の `admin-password` にある。`auth.provider` が `"felix"` のアプリは[自動登録](#アプリの自動登録を有効にする)を設定して GitHub Actions から配備する。管理画面に表示された公開 ID と戻り先を、アプリの `/auth/config` と環境の `origin` に照らして確認する。
+
+従来の `"oidc"` ではアプリごとにクライアントを作成し、コールバックを `https://<アプリのホスト名>/auth/callback` に設定する。
 
 [Felix SDK](../../packages/auth/oidc.ts) 側には `IDP_ISSUER` に認証サーバーの `origin`、`IDP_CLIENT_ID` と `IDP_CLIENT_SECRET` に発行した値を登録する。アプリの `APP_ORIGIN` はアプリ自身の URL を使う。ログイン時に SDK は `openid email` を要求する。

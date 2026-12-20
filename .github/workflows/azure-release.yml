@@ -1,6 +1,10 @@
 name: Release one Azure environment
 on:
   workflow_call:
+    secrets:
+      FELIX_DEPLOY_TOKEN:
+        description: Registration key from the target GitHub Environment for managed applications
+        required: false
     inputs:
       application:
         type: string
@@ -57,7 +61,9 @@ jobs:
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          sparse-checkout: infra/azure/scripts
+          sparse-checkout: |
+            infra/azure/scripts
+            infra/auth
           path: felix
           persist-credentials: false
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd
@@ -78,6 +84,11 @@ jobs:
           STAGING_BACKEND: ${{ inputs.backend }}
           STAGING_WEB: ${{ inputs.web }}
         run: bash ../felix/infra/azure/scripts/images.sh
+      - name: Register the application with this environment's Felix Auth
+        if: ${{ fromJSON(env.TF_VAR_deployment).felix_idp_issuer }}
+        env:
+          FELIX_DEPLOY_TOKEN: ${{ secrets.FELIX_DEPLOY_TOKEN }}
+        run: node ../felix/infra/auth/register-client.mjs
       - name: Migrate and roll out
         env:
           TF_VAR_backend_digest: ${{ steps.images.outputs.backend }}

@@ -78,9 +78,9 @@ export default defineConfig({
 | `felix generate --name initial` | Drizzle Kit で移行 SQL を生成 |
 | `felix migrate` | SQL を適用。worker 設定があれば DBOS を初期化し、graphql.dbRole にキュー登録用の権限を付与 |
 | `felix user create --email admin@example.com --role ADMIN` | アプリの DB にメールとロールを事前登録 |
-| `felix deploy` | Felix Auth に公開クライアントを登録し、`frontend` があれば Vite でビルド |
 | `felix oauth2client get default --json` | 登録済みの公開 ID と接続先を照会 |
-| `felix dev` / `felix build` | 登録済みの設定を読み、Vite の開発サーバーを起動 / ビルド |
+| `felix dev` | 開発用の公開クライアントを登録し、API と Vite を起動 |
+| `felix build` | 認証への接続を行わず Vite でビルド |
 | `felix start` | 認証ミドルウェアと GraphQL API を起動 |
 | `felix worker` | Workflow と Schedule を読み込み、DBOS Worker を起動 |
 | `felix export-schema` | PostGraphile の `exportSchemaSDLPath` で `webDir/schema.graphql` に出力（既定は設定ファイルから見た `../web`） |
@@ -95,8 +95,6 @@ SDK v0.29.0 とアプリ登録に対応した Felix Auth を使います。リ�
 ```ts
 auth: {
   provider: "felix",
-  issuer: "http://localhost:4318",
-  origin: "http://127.0.0.1:5173",
   userProfile: {
     table: "users",
     usernameField: "email",
@@ -104,33 +102,29 @@ auth: {
     role: { via: "roleId", field: "roles.code" },
   },
 },
-frontend: {
-  clientId: "VITE_FELIX_CLIENT_ID",
-  issuer: "VITE_FELIX_ISSUER",
-},
 ```
 
-1. ローカルの Felix Auth を `ORIGIN=http://localhost:4318` で起動します。CLI は同じ OS ユーザーの開発用キーを読みます。認証とアプリには別々のホスト名を使い、URL に末尾の `/` やパスを含めません。HTTP は開発時の `localhost` と `127.0.0.1` でポートを指定した場合に限ります。
-2. `npx felix deploy` を実行します。Felix Auth がアプリ名ごとに公開クライアント `default` を登録し、初回に `client_id` を発行します。再実行時も ID は同じです。戻り先は `origin` 直下の `/` 一つで、変更すると旧 URL は使えなくなります。環境ごとに発行元を分けてください。
-3. `frontend` を指定すると、CLI が公開 ID と発行元を指定の環境変数で `webDir` の Vite に渡します。ビルドしたファイルの配信はアプリ側で行います。`/auth/me` と `/graphql` は同じオリジンで API に転送します。
-4. 開発時は `npx felix start` と `npx felix dev` を別々の端末で実行します。`dev` と `build` は登録情報を読み取るだけです。別のビルド環境からは `npx felix oauth2client get default --json` で `clientId` と `issuer` を取得できます。
+アプリの `package.json` に `"dev": "felix dev"` を設定し、Vite の `/auth` と `/graphql` を `http://127.0.0.1:4080` に転送します。ポートを変える場合は `API_PORT` を使ってください。
 
-クラウドでは HTTPS を使い、信頼できるデプロイ環境にだけ `FELIX_DEPLOY_ISSUER`（`auth.issuer` と同じ URL）と `FELIX_DEPLOY_TOKEN`（Felix Auth に設定した登録用キー）を設定します。このキーには同じ発行元のアプリを登録・変更する権限があります。アプリの実行環境やフロントには配布せず、未確認のコードに渡さないでください。
+- ローカルでは PostgreSQL の初期化後に Felix Auth を `ORIGIN=http://localhost:4318` で起動し、同じ OS ユーザーで `npm run dev` を実行します。CLI がローカル用のキーで公開クライアントを登録し、API と開発サーバーを起動します。既定のアプリ URL は `http://127.0.0.1:5173` です。`felix dev` はクラウドに書き込めません。
+- ステージングと本番では、[Azure](infra/azure) または [AWS](infra/aws) の基盤に環境別の `felix_idp_issuer` を指定し、`deployment` 出力を GitHub Environment に登録します。登録用の `FELIX_DEPLOY_TOKEN` は [Felix Auth](infra/auth) と対象の GitHub Environment にだけ設定します。リリースのワークフローが環境・アプリ名・公開 URL を確認して登録し、失敗時には移行と配備を停止します。
+- 同じ発行元とアプリ名なら再実行時も ID は同じです。戻り先は `APP_ORIGIN` 直下の `/` 一つです。変更は登録成功時に確定し、その後の配備失敗で元に戻りません。発行元は環境ごとに分けてください。
+- API は `FELIX_IDP_ISSUER` と `APP_ORIGIN` から接続先を決めます。開発時に限り設定を省略できます。公開設定の確認には `npx felix oauth2client get default --json` が使えます。
 
 #### フロントでログインする
 
 ```ts
-import { createAuthClient } from "@felix/sdk/browser";
+import { createManagedAuthClient } from "@felix/sdk/browser";
 
-const auth = createAuthClient({
-  issuer: import.meta.env.VITE_FELIX_ISSUER,
-  clientId: import.meta.env.VITE_FELIX_CLIENT_ID,
+const auth = createManagedAuthClient({
   onSessionChange: () => location.reload(), // 別タブでログイン・ログアウトした場合
 });
 
 await auth.handleCallback(); // ルーターの起動前に認可コードを交換
 const res = await auth.fetch("/auth/me");
 ```
+
+ブラウザが同一オリジンの `GET /auth/config` から公開 ID と発行元を読みます。API で取得結果を最大60秒キャッシュします。同じ Web イメージをステージングと本番で使えます。
 
 ログインボタンから `auth.login()`、ログアウト時に `auth.logout()` を呼び出します。GraphQL の POST にも `auth.fetch` を使います。SDK は認可コードと PKCE、DPoP を使い、ブラウザの IndexedDB に鍵とトークンを保存し、有効期限が近づくと更新します。アプリで `client_secret` や `SESSION_SECRET` を用意する必要はありません。
 
@@ -462,7 +456,6 @@ packages/
 ├── sdk/
 │   ├── index.ts                    # 認証・API・Worker を組み立て、API の DBOSClient を作成・破棄する
 │   ├── cli.ts                      # felix コマンドで設定を読み、起動・移行・型生成を実行する
-│   ├── deploy.ts                   # 公開クライアントの登録と照会、フロント用の変数名の検証を行う
 │   ├── dbos.ts                     # DBOS の管理テーブルを初期化し、キュー登録権限と ctx.dbos の型を定義する
 │   ├── createUser.ts               # アプリの DB にメールと既存ロールを持つユーザーを登録する
 │   ├── databaseAuth.ts             # beforeLogin に DB を渡し、有効ユーザーとロールを照合する
@@ -488,6 +481,7 @@ packages/
 └── auth/
     ├── index.ts                    # ログイン・コールバック・ユーザー取得・ログアウトとセッション確認を処理する
     ├── email.ts                    # CLI とログインでメールアドレスを検証し、表記をそろえる
+    ├── client.ts                   # ローカルの公開クライアントを登録し、環境ごとの公開設定を照会する
     ├── managed.ts                  # Felix Auth とアプリの URL を検証する
     ├── resource.ts                 # トークンと DPoP 証明を Felix Auth に照会し、利用者を特定する
     ├── oidc.ts                     # 接続先を検証し、IdP と通信する OIDC クライアントを作る

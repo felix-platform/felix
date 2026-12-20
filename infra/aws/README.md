@@ -4,6 +4,12 @@
 
 Felix アプリを Amazon ECS on Fargate と Amazon RDS for PostgreSQL に配置する。アプリ側が環境設定、Dockerfile、DB 移行コマンドを持ち、Felix 側がリソース定義、ビルドと公開順を管理する。実際の呼び出し方は [felix-sample-app](https://github.com/felix-platform/felix-sample-app) の `infra/aws` を参照。
 
+## Felix Auth で公開クライアントを使う場合
+
+基盤の `felix_idp_issuer` に、この環境の認証サーバーの HTTPS オリジンを設定する。`deployment` 出力を更新し、[環境別の登録用キー](../auth/README.md#アプリの自動登録を有効にする)を用意する。GitHub Actions は対象環境のイメージ準備後、DB 移行の前にアプリを自動登録する。入れ子のワークフローを呼ぶ際は `secrets` で `FELIX_DEPLOY_TOKEN` を同名で明示的に渡す。
+
+API は `FELIX_IDP_ISSUER` と `APP_ORIGIN` を受け取り、`/auth/config` で公開 ID と発行元を返す。ヘルスチェックもこの URL を使う。以下の手動クライアント登録、ID・シークレット設定、`/auth/callback` は `felix_idp_issuer` を省略した従来の OIDC アプリにだけ適用する。
+
 ## 基盤を作る
 
 Terraform 1.11 以上、AWS プロバイダー 6.73 以上の 6.x を使う。アプリ側のプロバイダーでリージョンと `allowed_account_ids` を明示する。使っていないホスト名と、その親ドメインを管理する同一アカウントの Route 53 公開ホストゾーンが必要。
@@ -45,12 +51,12 @@ output "deployment" {
 2. アプリ側の `infra/aws/migration` が [ecs-task](modules/ecs-task) に `workload = "migrate"`、`deployment`、`backend_digest` と `command` を渡し、`task_definition` に ARN を出力する。公開処理は Fargate で1タスクだけ実行し、その ARN と終了コードを照合する。
 3. 成功後、`infra/aws/apps` が [ecs-services](modules/ecs-services) に `deployment`、`backend_digest` と `web_digest` を渡す。`origin` と `services`（サービス名から対象タスク定義 ARN への対応）を出力する。公開処理は稼働数と実際のリビジョンを照合し、旧版へのロールバックも検出する。
 
-実行時は Web と API を[同じ Fargate タスク](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-task-networking.html)に配置する。ALB は Web の 8080 番に接続し、`/auth/me` に HTTP 200 が返ることを確認する。Web は `/auth` と `/graphql` を同一タスク内の API へ転送する。API は1タスク、本番は2タスクで稼働する。Worker は別のサービスで1タスクを維持し、更新時に旧タスクを先に停止する。
+実行時は Web と API を[同じ Fargate タスク](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-task-networking.html)に配置する。ALB は Web の 8080 番に接続し、Felix Auth では `/auth/config`、従来の OIDC では `/auth/me` に HTTP 200 が返ることを確認する。Web は `/auth` と `/graphql` を同一タスク内の API へ転送する。API は1タスク、本番は2タスクで稼働する。Worker は別のサービスで1タスクを維持し、更新時に旧タスクを先に停止する。
 
 ### コンテナの契約
 
 - ルート Dockerfile に `web` と `aws-backend` ターゲットを用意する。バックエンドは Linux AMD64 で、既定コマンドが API を起動する。DB URL は `sslmode=verify-full` と `sslrootcert=/etc/felix/rds.pem` を使う。[RDS の公開 CA バンドル](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html)をバックエンドのこのパスに読み取り可能な状態で配置する。
-- Web にシークレットを渡さない。API は `APP_ORIGIN`、`SESSION_SECRET`、実行用 `DATABASE_URL` と `IDP_ISSUER`、`IDP_CLIENT_ID`、`IDP_CLIENT_SECRET` を使う。後者3つの値は公開前に運用担当者が Secrets Manager に登録する。
+- Web にシークレットを渡さない。API は `APP_ORIGIN` と実行用 `DATABASE_URL` を使う。Felix Auth では `FELIX_IDP_ISSUER`、従来の OIDC では `SESSION_SECRET` と `IDP_ISSUER`、`IDP_CLIENT_ID`、`IDP_CLIENT_SECRET` を使う。後者3つの値は公開前に運用担当者が Secrets Manager に登録する。
 - 移行タスクには `DATABASE_URL` として `felix_migrator` の URL と、`RUNTIME_DATABASE_URL` として `felix_runtime` 用の URL を渡す。アプリのコマンドでマイグレーション、実行用ログインの作成と権限付与、初期マスターの反映を行う。
 - Worker は実行用 `DATABASE_URL` だけを受け取り、`node node_modules/.bin/felix worker` で起動する。成果物の保存先は `worker_output_path`（既定 `/app/apps/api/output`）。EFS アクセスポイントの UID と GID は 1000。
 

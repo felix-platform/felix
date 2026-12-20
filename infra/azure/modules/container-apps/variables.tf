@@ -1,18 +1,20 @@
 variable "deployment" {
   description = "The deployment output from the Azure foundation."
   type = object({
-    felix_auth     = optional(bool, false)
-    name           = string
-    environment    = string
-    group          = string
-    environment_id = string
-    registry       = string
-    vault_uri      = string
-    identities     = map(string)
-    tags           = map(string)
-    origin         = string
-    worker_enabled = bool
-    storage_name   = string
+    enable_client_registration = optional(bool, false)
+    felix_auth                 = optional(bool, false)
+    felix_idp_issuer           = optional(string)
+    name                       = string
+    environment                = string
+    group                      = string
+    environment_id             = string
+    registry                   = string
+    vault_uri                  = string
+    identities                 = map(string)
+    tags                       = map(string)
+    origin                     = string
+    worker_enabled             = bool
+    storage_name               = string
   })
 }
 

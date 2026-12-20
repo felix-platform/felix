@@ -35,7 +35,8 @@ export function createAuthClient({
       (u) => ["localhost", "127.0.0.1"].includes(u.hostname) && !!u.port,
     );
   if (
-    !clientId ||
+    typeof clientId !== "string" ||
+    !/^[A-Za-z0-9_-]{8,128}$/.test(clientId) ||
     issuer !== server.origin ||
     server.hostname === location.hostname ||
     (!local && (server.protocol !== "https:" || location.protocol !== "https:"))
@@ -218,4 +219,40 @@ export function createAuthClient({
     });
   }
   return { login, handleCallback, fetch: authenticatedFetch, logout };
+}
+
+// Resolve the public configuration on the same origin as the app. A transient
+// outage should allow a retry without rebuilding the site or reloading the tab.
+export function createManagedAuthClient(
+  options: { onSessionChange?: () => void } = {},
+) {
+  async function load() {
+    const res = await fetch("/auth/config", {
+      redirect: "error",
+      cache: "no-store",
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) throw Error("Felix Auth の設定を取得できませんでした。");
+    const { issuer, clientId } = await res.json();
+    if (typeof issuer !== "string" || typeof clientId !== "string")
+      throw Error("Invalid Felix Auth configuration");
+    return createAuthClient({
+      issuer,
+      clientId,
+      onSessionChange: options.onSessionChange,
+    });
+  }
+  let client: ReturnType<typeof load> | undefined;
+  const ready = () =>
+    (client ??= load().catch((error) => {
+      client = undefined;
+      throw error;
+    }));
+  return {
+    login: async () => (await ready()).login(),
+    handleCallback: async () => (await ready()).handleCallback(),
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) =>
+      (await ready()).fetch(input, init),
+    logout: async () => (await ready()).logout(),
+  };
 }
