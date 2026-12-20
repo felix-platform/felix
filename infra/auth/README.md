@@ -1,5 +1,7 @@
 # Felix Auth をデプロイする
 
+既に Azure Container Apps で Felix Auth を運用している場合は、[既存環境の更新手順](azure/existing)を使う。以下は新しい環境を構築する場合の手順。
+
 複数の Felix アプリで使う認証サーバーを環境ごとに1つ作る。初回はこのリポジトリの Terraform で専用の基盤を作成する。リリースは非公開の運用リポジトリから [auth.yml](../../.github/workflows/auth.yml) を呼ぶ。呼び出し元に Dockerfile や Terraform のコピーは不要。
 
 | 配備先 | 初回構築 | DB 移行 | 認証サーバー |
