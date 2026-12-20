@@ -1,6 +1,8 @@
 # Felix
 
-PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客管理サンプル](https://github.com/felix-platform/felix-sample-app) で、顧客と請求書の定義から GraphQL API を起動する例を確認できます。
+Felix は PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。このリポジトリには `@felix/sdk` と、アプリや認証サーバーを配備する共通の Terraform モジュール・GitHub Actions が含まれます。
+
+ログインは環境ごとに共有する **Felix Auth** が担当します。各アプリは自分の DB で利用者の有効状態とロールを管理します。[顧客管理サンプル](https://github.com/felix-platform/felix-sample-app) では、このロールを使って顧客・請求書の閲覧や承認を制御します。
 
 ## クラウドへのデプロイ
 
@@ -13,7 +15,30 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 
 アプリのリポジトリから対象クラウドのモジュールを呼び出します。初回は環境ごとに基盤を作り、以後は共通ワークフローで DB 移行とアプリの更新を行います。ステージングと本番は DB、シークレット、Terraform state を分離します。
 
-複数アプリでログインを共有するときは、[Felix Auth の Terraform](infra/auth) で環境ごとに認証サーバーを1つ作成できます。[auth.yml](.github/workflows/auth.yml) が非公開 GHCR の配布済みイメージを使って DB 移行と更新を行います。
+### Felix Auth の配備
+
+認証サーバーと管理画面は別リポジトリ `felix-auth` で開発し、1つの Docker イメージとして非公開 GHCR に配布します。運用リポジトリから [auth.yml](.github/workflows/auth.yml) を呼び出し、`image` に `ghcr.io/felix-platform/felix-auth@sha256:…` を指定します。ステージングで確認したものと同じダイジェストを本番に使います。
+
+- [Azure・AWS に新規構築する場合](infra/auth) は、環境ごとに専用の PostgreSQL と認証サーバーを用意し、移行ジョブの成功後にサーバーを更新します。
+- [既存の Azure Container App を更新する場合](infra/auth/azure/existing) は、`existing_azure: true` を指定します。既存の URL と DB を維持します。DB 移行は自動実行されないため、スキーマ変更があるときは配備前に移行を済ませます。
+
+公開クライアントやステージングの宛先限定メール OTP を使う場合は、これらに対応した **Felix Auth v1.1.0 以降** のダイジェストを明示してください。`auth.yml` の既定値は v1.0.0 です。
+
+## Felix Auth への接続方式
+
+ローカル・ステージング・本番の各環境で、管理者が Felix Auth の「アプリケーション」からアプリを手動登録します。使う SDK に合わせて接続方式と戻り先を選びます。
+
+| 利用例 | 管理画面で選ぶ方式 | 登録する戻り先の例 | 設定先 |
+| --- | --- | --- | --- |
+| SDK v0.28.0（`provider: "oidc"`） | サーバーアプリ（シークレットあり） | `https://app.example.org/auth/callback` | API に発行元・クライアント ID・シークレットを設定 |
+| [顧客管理サンプル](https://github.com/felix-platform/felix-sample-app#felix-auth-の接続設定)（`provider: "felix"`） | Felix SDK（公開クライアント） | `https://crm.example.org/` | Web と API に同じ発行元・公開クライアント ID を設定。シークレットは不要 |
+
+顧客管理サンプルの Web と API は、[リリース前の SDK v0.29.0](https://github.com/felix-platform/felix/commit/3fca7bc231672d9f8881182e00190eb2ebc3fa77) の特定コミットを使います。Web はビルド時に `VITE_FELIX_IDP_ISSUER` と `VITE_FELIX_IDP_CLIENT_ID` を読み、API は起動時に `FELIX_IDP_ISSUER`、`FELIX_IDP_CLIENT_ID`、`APP_ORIGIN` を読みます。`npm run dev` や配備時にアプリは自動登録されません。
+
+次の導入例で使う [SDK v0.28.0](https://github.com/felix-platform/felix/releases/tag/v0.28.0) の [OIDC クライアント](packages/auth/oidc.ts) は `APP_ORIGIN` に `/auth/callback` を付けた URL を使います。上の例では `APP_ORIGIN=https://app.example.org` です。API の環境変数は次のように設定します。
+
+- 管理画面でコピーした `FELIX_IDP_ISSUER`、`FELIX_IDP_CLIENT_ID`、`FELIX_IDP_CLIENT_SECRET` は、順に `IDP_ISSUER`、`IDP_CLIENT_ID`、`IDP_CLIENT_SECRET` に読み替えます。
+- `SESSION_SECRET` はアプリ側で生成したランダムな32バイトを64桁の16進数で指定します。シークレットは Web に渡しません。
 
 ## アプリに導入する
 
@@ -83,7 +108,7 @@ export default defineConfig({
 | `felix export-schema` | PostGraphile の `exportSchemaSDLPath` で `webDir/schema.graphql` に出力（既定は設定ファイルから見た `../web`） |
 | `felix codegen` | スキーマ出力後に webDir の codegen.ts で GraphQL Code Generator を実行 |
 
-移行にはアプリ側に `drizzle-kit`、型生成には Web 側に `@graphql-codegen/cli` が必要です。認証には [Felix IdP](https://github.com/felix-platform/felix-idp) などの OIDC プロバイダーを使います。[設定例と必要な環境変数](https://github.com/felix-platform/felix-sample-app#felix-idp-の接続設定) を参照してください。
+移行にはアプリ側に `drizzle-kit`、型生成には Web 側に `@graphql-codegen/cli` が必要です。
 
 ## CLI でユーザーを事前登録する
 
@@ -94,15 +119,17 @@ npx felix user create --email admin@example.com --role ADMIN
 npx felix user create --email staff@example.com --name "佐藤 花子" --role MEMBER
 ```
 
-CLI は `felix.config.ts` の DB 接続設定と `auth.userProfile` を使います。IdP への通信、アカウント作成、招待メールの送信は行いません。登録時は IdP の設定も不要です。別の設定ファイルを指定するには `--config path` を使います。
+CLI は `felix.config.ts` の DB 接続設定と `auth.userProfile` を使い、アプリの DB にだけユーザーを登録します。Felix Auth への接続設定は不要で、招待メールも送信しません。別の設定ファイルを指定するには `--config path` を使います。
 
 - メールの前後の空白を除き、小文字で保存します。`--name` を省略するとそのアドレスが表示名になります。
 - `--role` は既存のロール 1 件に一致する必要があります。メールが登録済みなら、無効なユーザーも含めてエラーとなり、既存の行を変更しません。テーブルに追加の必須列がある場合は既定値を設定してください。
-- アプリと IdP は独立して登録できます。ログインするまでに両方のアカウントを用意します。
+- ログイン前に Felix Auth の「ユーザー」とアプリの DB に同じメールアドレスを登録します。アプリの管理者ロールを付けても、Felix Auth の管理権限は付与されません。
 
 ### メール照合と v0.27 からの移行
 
 `auth.userProfile.identity` を `usernameField: "email"` に置き換え、ユーザーのメール列を用意します。旧ユーザーには本人の確認が取れたアドレスを設定し、既存 ID・ロール・担当データを維持してください。`--subject` は廃止しました。[サンプルの移行手順](https://github.com/felix-platform/felix-sample-app#初期化と既存dbの扱い)も参照してください。
+
+`provider: "oidc"` のセッションには次の規則が適用されます。
 
 1. SDK は `openid email` を要求し、ID トークンの署名、発行元、宛先、期限、nonce、`sub` を検証します。信頼する IdP による `email_verified: true` と有効な `email` が必要です。
 2. ログインごとに正規化したメールで照合します。該当する有効ユーザーが 1 件で、ロールがある場合にだけ、アプリのユーザー ID でセッションを発行します。IdP のアカウント ID は照合に使いません。
