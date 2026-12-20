@@ -67,7 +67,7 @@ resource "aws_iam_role_policy" "release" {
       {
         Effect   = "Allow"
         Action   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"]
-        Resource = var.environment == "production" ? [local.registry, local.staging] : [local.registry]
+        Resource = var.felix_auth && var.environment == "production" ? [local.registry, local.staging] : [local.registry]
       },
       {
         Effect   = "Allow"

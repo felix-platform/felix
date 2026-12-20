@@ -11,7 +11,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 | [Azure](infra/azure) | Azure Container Apps | Azure Database for PostgreSQL Flexible Server | [azure.yml](.github/workflows/azure.yml) |
 | [AWS](infra/aws) | Amazon ECS on Fargate | Amazon RDS for PostgreSQL | [aws.yml](.github/workflows/aws.yml) |
 
-アプリのリポジトリから対象クラウドのモジュールを呼び出します。初回は環境ごとに基盤を作り、以後は共通ワークフローで DB 移行とアプリの更新を行います。ステージングと本番は DB、シークレット、Terraform state を分離します。
+アプリのリポジトリから対象クラウドのモジュールを呼び出します。初回は環境ごとに基盤を作ります。以後は `main` への push でステージング、`release` への push で本番だけを更新します。どちらも同じワークフローで、対象のコミットから Web とバックエンドをビルドし、DB 移行の成功後にアプリを更新します。ステージングと本番は DB、シークレット、Terraform state を分離します。
 
 複数アプリでログインを共有するときは、[Felix Auth の Terraform](infra/auth) で環境ごとに認証サーバーを1つ作成できます。[auth.yml](.github/workflows/auth.yml) が非公開 GHCR の配布済みイメージを使って DB 移行と更新を行います。
 
@@ -138,7 +138,7 @@ await auth.handleCallback(); // ルーターの起動前に認可コードを交
 const res = await auth.fetch("/auth/me");
 ```
 
-ブラウザの SDK は Web に埋め込んだ公開 ID と発行元を直接使います。公開するのはこの2項目だけです。ステージングと本番の Web は各環境でビルドし、値を変更したら再ビルドして配備します。バックエンドのイメージは両環境で共通です。
+ブラウザの SDK は Web に埋め込んだ公開 ID と発行元を直接使います。公開するのはこの2項目だけです。値を変更したら対象の環境に再配備し、Web を再ビルドします。
 
 ログインボタンから `auth.login()`、ログアウト時に `auth.logout()` を呼び出します。GraphQL の POST にも `auth.fetch` を使います。SDK は認可コードと PKCE、DPoP を使い、ブラウザの IndexedDB に鍵とトークンを保存し、有効期限が近づくと更新します。アプリで `client_secret` や `SESSION_SECRET` を用意する必要はありません。
 

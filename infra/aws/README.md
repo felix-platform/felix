@@ -64,24 +64,29 @@ output "deployment" {
 
 ## GitHub Actions
 
-アプリの `main` から [aws.yml](../../.github/workflows/aws.yml) を呼ぶ。`target` は `staging` か `production`。本番を指定すると staging に成功したバックエンドをダイジェストで指定し、同じリージョンの本番 ECR にコピーする。Felix Auth を使う Web は同じコミットから本番用にビルドする。従来の OIDC アプリは Web もコピーする。[環境別ジョブ](../../.github/workflows/aws-release.yml)は [GitHub.com の job コンテキスト](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)で共通スクリプトを同じ SHA から取得する。
+アプリのリポジトリで [aws.yml](../../.github/workflows/aws.yml) を呼ぶ。`application` は基盤の `name` と一致させる。`main` への push は `staging`、`release` への push は `production` だけを更新する。どちらも対象のコミットから Web とバックエンドをビルドし、自環境の ECR に登録してダイジェストを照合する。環境間でイメージをコピーする権限は不要。
 
 ```yaml
+name: Deploy to AWS
+on:
+  push:
+    branches: [main, release]
+
 permissions: {}
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
       id-token: write
     uses: felix-platform/felix/.github/workflows/aws.yml@<commit>
     with:
       application: crm
-      target: ${{ inputs.target }}
+      target: ${{ github.ref == 'refs/heads/release' && 'production' || 'staging' }}
 ```
 
-- 呼び出し側の GitHub Environments は `aws-staging` と `aws-production`。デプロイ元を `main` に限定し、本番には承認者を設定する。環境変数として `AWS_DEPLOYMENT`（`deployment` 出力の JSON）、`AWS_DEPLOY_ROLE_ARN`、`TF_STATE_BUCKET` を設定する。AWS の固定アクセスキーは使わない。
-- [github.tf](github.tf) の `github` に `repository` と `release_bucket` を指定すると既存の GitHub OIDC プロバイダーを使ってロールを作る。`repository` には [OIDC の subject](https://docs.github.com/en/actions/reference/security/oidc) の `repo:` と `:environment:` の間を指定する。別アカウントの staging を使う場合は、本番の `github.staging_account_id` と GitHub 変数 `STAGING_AWS_ACCOUNT_ID` を合わせ、コピー対象の staging 側 ECR リポジトリから本番の公開ロールへの読み取りを許可する。
+- GitHub Environments のデプロイ元を `aws-staging` は `main`、`aws-production` は `release` ブランチだけに限定する。環境変数として `AWS_DEPLOYMENT`（`deployment` 出力の JSON）、`AWS_DEPLOY_ROLE_ARN`、`TF_STATE_BUCKET` を設定する。AWS の固定アクセスキーは使わない。
+- [github.tf](github.tf) の `github` に `repository` と `release_bucket` を指定すると既存の GitHub OIDC プロバイダーを使ってロールを作る。`repository` には [OIDC の subject](https://docs.github.com/en/actions/reference/security/oidc) の `repo:` と `:environment:` の間を指定する。アプリの公開ロールは対象環境の ECR だけを使用する。
 - ロールは基盤 state と秘密値を直接読めない。タスク定義を変更し移行タスクを起動できるため、リポジトリと Environment の保護、ワークフロー変更のレビューを行う。独自ロールを使う場合は `github` を省略し、[ポリシー](modules/github-actions/main.tf)を参考に権限を設定する。
+- [GitHub.com の job コンテキスト](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)を使い、共通ワークフローと同じコミットの[スクリプト](scripts)を取得する。
 - [公開スクリプト](scripts/release.sh)は S3 の `release/<アプリ名>/<環境名>/migration.tfstate` と `apps.tfstate` をロックして使う。タスク定義の同一ファミリー内での新リビジョン作成を除き、削除を含む計画で停止する。旧タスク定義は残る。不要な ECR イメージやタスク定義を整理するときは、稼働中と復旧用のリビジョンを確認する。
