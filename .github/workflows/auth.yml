@@ -1,0 +1,137 @@
+name: Deploy Felix Auth
+on:
+  workflow_call:
+    inputs:
+      application:
+        description: Name of the dedicated Felix Auth foundation
+        type: string
+        required: true
+      cloud:
+        description: aws or azure
+        type: string
+        required: true
+      target:
+        description: staging, or production after a successful staging deployment
+        type: string
+        required: true
+      image:
+        description: Private GHCR image pinned by digest (defaults to v1.0.0)
+        type: string
+        default: ghcr.io/felix-platform/felix-auth@sha256:361b378274b2be387a904cfcc7de4634d91c43ad4132e005f85bae689f315d36
+      existing_azure:
+        description: Use an existing Azure Container App with a caller-owned release state
+        type: boolean
+        default: false
+      azure_client_id:
+        description: Azure OIDC client for the selected existing environment
+        type: string
+      operation:
+        description: Existing Azure hosts support plan or apply on their respective branches
+        type: string
+        default: plan
+    secrets:
+      ghcr_token:
+        description: Optional cross-organization GHCR reader for an existing host
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: felix-auth-${{ inputs.cloud }}-${{ inputs.application }}
+  cancel-in-progress: false
+
+jobs:
+  staging:
+    if: ${{ !inputs.existing_azure && github.ref == 'refs/heads/main' && (inputs.target == 'staging' || inputs.target == 'production') }}
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    uses: ./.github/workflows/auth-release.yml
+    with:
+      application: ${{ inputs.application }}
+      cloud: ${{ inputs.cloud }}
+      image: ${{ inputs.image }}
+      environment: staging
+
+  production:
+    if: ${{ !inputs.existing_azure && github.ref == 'refs/heads/main' && inputs.target == 'production' }}
+    needs: staging
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/auth-release.yml
+    with:
+      application: ${{ inputs.application }}
+      cloud: ${{ inputs.cloud }}
+      image: ${{ inputs.image }}
+      environment: production
+      staging_digest: ${{ needs.staging.outputs.digest }}
+
+  existing-azure:
+    if: inputs.existing_azure
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    env:
+      APP_NAME: ${{ inputs.application }}
+      TARGET: ${{ inputs.target }}
+      AUTH_IMAGE: ${{ inputs.image }}
+      ARM_CLIENT_ID: ${{ inputs.azure_client_id }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      ARM_USE_OIDC: "true"
+      ARM_USE_AZUREAD: "true"
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+    steps:
+      - name: Check environment before using deployment credentials
+        env:
+          CLOUD: ${{ inputs.cloud }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          [[ "$CLOUD" == azure && "$APP_NAME" =~ ^[a-z][a-z0-9-]*[a-z0-9]$ ]]
+          [[ "$OPERATION" == plan || "$OPERATION" == apply ]]
+          [[ "$GITHUB_REF:$TARGET" == refs/heads/main:staging || "$GITHUB_REF:$TARGET" == refs/heads/release:production ]]
+          [[ "$AUTH_IMAGE" =~ ^ghcr\.io/felix-platform/felix-auth@sha256:[0-9a-f]{64}$ ]]
+          : "${ARM_CLIENT_ID:?}" "${ARM_TENANT_ID:?}" "${ARM_SUBSCRIPTION_ID:?}"
+          echo "ROOT=infra/environments/$APP_NAME-$TARGET" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: infra
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd
+        with:
+          terraform_version: 1.14.6
+          terraform_wrapper: false
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - name: Check the pinned module and plan the existing container
+        env:
+          FELIX_SHA: ${{ job.workflow_sha }}
+        run: |
+          cd "$ROOT"
+          terraform init -lockfile=readonly
+          source="git::https://github.com/felix-platform/felix.git//infra/auth/azure/existing?ref=$FELIX_SHA"
+          module=$(jq -er --arg source "$source" '.Modules[] | select(.Key == "felix_auth" and .Source == $source) | .Dir' .terraform/modules/modules.json)
+          echo "MODULE=$module" >> "$GITHUB_ENV"
+          bash "$module/release.sh" plan
+      - name: Install the registry client
+        if: inputs.operation == 'apply' && inputs.target == 'staging'
+        run: |
+          go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Mirror the pinned image, apply the plan and verify the serving revision
+        if: inputs.operation == 'apply'
+        env:
+          GHCR_USER: ${{ vars.FELIX_GHCR_USER || github.actor }}
+          GHCR_TOKEN: ${{ inputs.target == 'staging' && (secrets.ghcr_token || github.token) || '' }}
+        run: |
+          cd "$ROOT"
+          bash "$MODULE/release.sh" apply

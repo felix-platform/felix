@@ -2,3 +2,13 @@ node_modules/
 dist/
 *.tgz
 .env
+
+.terraform/
+*.tfstate*
+*.tfplan
+*.tfvars
+*.tfvars.json
+*.backend.hcl
+crash.log
+infra/**/.terraform.lock.hcl
+!infra/auth/**/.terraform.lock.hcl
