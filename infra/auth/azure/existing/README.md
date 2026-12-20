@@ -6,6 +6,7 @@
 
 - `<application>-staging` と `<application>-production` の Container App が、それぞれ同名の単一コンテナを 8080 番で公開している。起動コマンド、追加ボリューム、独自プローブのある環境は更新しない。
 - `PGHOST`、`PGUSER`、`PGDATABASE`、`ORIGIN`、`DEPLOYMENT` は既存の値を使う。`PGPASSWORD`、`ADMIN_PASSWORD`、`BETTER_AUTH_SECRET`、任意の `PG_CA_CERT`、本番の `SMTP_PASSWORD` は既存のシークレット参照を使う。未対応の環境変数があれば停止する。
+- STG でメール OTP を有効にしている場合は、既存の `STAGING_OTP_FROM`、`STAGING_OTP_RECIPIENT` と `STAGING_OTP_AZURE_CONNECTION_STRING` のシークレット参照を維持する。送信元と宛先は各1件とし、アドレスを含む plan と state の閲覧権限を制限する。3項目が未設定なら送信は無効のままになる。部分設定と本番での指定は拒否する。
 - 各アプリのマネージド ID は対応する ACR からイメージを取得できる。ステージング用の ACR と Container App は同じリソースグループに置く。本番の配備用 ID にステージングのアプリ・リビジョンと ACR の読み取り、本番 ACR の[インポート権限](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-import-images)を付与する。
 
 ## 呼び出し元の構成
