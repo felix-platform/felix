@@ -1,11 +1,6 @@
 import * as oidc from "openid-client";
 
-import type { managedClient } from "./managed.js";
-
-export function createProvider(
-  env: NodeJS.ProcessEnv,
-  managed?: ReturnType<typeof managedClient>,
-) {
+export function createProvider(env: NodeJS.ProcessEnv) {
   function endpoint(key: string) {
     const url = new URL(required(key));
     const local =
@@ -27,8 +22,8 @@ export function createProvider(
     if (!value) throw Error(key + " is required");
     return value;
   }
-  const app = managed ? new URL(managed.origin) : endpoint("APP_ORIGIN");
-  const provider = managed ? new URL(managed.issuer) : endpoint("IDP_ISSUER");
+  const app = endpoint("APP_ORIGIN");
+  const provider = endpoint("IDP_ISSUER");
   if (
     provider.protocol === "https:" &&
     process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0"
@@ -50,11 +45,9 @@ export function createProvider(
       jwks_uri: issuer + "/jwks",
       id_token_signing_alg_values_supported: ["RS256"],
     },
-    managed ? managed.clientId : required("IDP_CLIENT_ID"),
+    required("IDP_CLIENT_ID"),
     { id_token_signed_response_alg: "RS256" },
-    managed
-      ? oidc.None()
-      : oidc.ClientSecretBasic(required("IDP_CLIENT_SECRET")),
+    oidc.ClientSecretBasic(required("IDP_CLIENT_SECRET")),
   );
   if (provider.protocol === "http:") oidc.allowInsecureRequests(client);
   oidc.enableNonRepudiationChecks(client);

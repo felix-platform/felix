@@ -65,7 +65,7 @@ export default defineConfig({
 
 ### アプリの設定
 
-- `name` はアプリ名です。`crm` の場合、Cookie は `crm_session` と `crm_flow`、Worker 名は `crm-worker` になります。JWT の種類と宛先もこの名前で区別します。
+- `name` はアプリ名です。`crm` の場合、Worker 名は `crm-worker` になります。`"felix"` では発行元ごとにアプリ名を一意にし、`"oidc"` では Cookie と JWT をアプリ名で区別します。
 - `auth.provider` は `"oidc"` と `"felix"` に対応します。`userProfile.table` は PostgreSQL のテーブル名です。`usernameField` は確認済みメールを保存する Drizzle のプロパティ名で、`active` は有効状態のプロパティ名です。メール列には一意制約と NOT NULL、`id` と `name` には NOT NULL の文字列列が必要です。
 - `role.via` は利用者からロールへの単一列の外部キーです。`role.field` には参照先のテーブル名と Drizzle の列名を `roles.code` の形式で指定します。API はリクエスト時、Worker はユーザーとして処理するときに有効状態と最新のロールを確認します。
 - `graphql.expose` には、自動 CRUD の対象にする `graphql.schema` 内の物理テーブル名を列挙します。API とスキーマ出力の両方に適用します。空配列なら対象は0件です。指定漏れや重複はエラーになり、Drizzle の定義や移行済み DB にないテーブルも公開できません。
@@ -78,8 +78,10 @@ export default defineConfig({
 | `felix generate --name initial` | Drizzle Kit で移行 SQL を生成 |
 | `felix migrate` | SQL を適用。worker 設定があれば DBOS を初期化し、graphql.dbRole にキュー登録用の権限を付与 |
 | `felix user create --email admin@example.com --role ADMIN` | アプリの DB にメールとロールを事前登録 |
-| `felix auth deploy` | Felix Auth の登録を確認し、初回と戻り先変更時に承認用 URL を表示 |
-| `felix start` | OIDC 認証と GraphQL API を起動 |
+| `felix deploy` | Felix Auth に公開クライアントを登録し、`frontend` があれば Vite でビルド |
+| `felix oauth2client get default --json` | 登録済みの公開 ID と接続先を照会 |
+| `felix dev` / `felix build` | 登録済みの設定を読み、Vite の開発サーバーを起動 / ビルド |
+| `felix start` | 認証ミドルウェアと GraphQL API を起動 |
 | `felix worker` | Workflow と Schedule を読み込み、DBOS Worker を起動 |
 | `felix export-schema` | PostGraphile の `exportSchemaSDLPath` で `webDir/schema.graphql` に出力（既定は設定ファイルから見た `../web`） |
 | `felix codegen` | スキーマ出力後に webDir の codegen.ts で GraphQL Code Generator を実行 |
@@ -102,13 +104,37 @@ auth: {
     role: { via: "roleId", field: "roles.code" },
   },
 },
+frontend: {
+  clientId: "VITE_FELIX_CLIENT_ID",
+  issuer: "VITE_FELIX_ISSUER",
+},
 ```
 
-1. `npx felix auth deploy` を実行します。SDK はアプリ名 `crm` から公開 ID `felix:crm` と、`origin` から `/auth/callback` の URL を決めます。
-2. 初回と戻り先の変更時だけ、Felix Auth のオーナーが表示された URL で内容を確認し、反映します。CLI は最大 5 分待ち、CI では未承認なら直ちに失敗します。戻り先は各発行元でアプリごとに 1 件です。環境ごとに発行元を分けてください。
-3. `npx felix start` で起動します。ユーザー認証には認可コードと PKCE（S256）を使います。クライアントシークレットは発行しません。確認済みメールとロールの照合は従来どおりです。
+1. ローカルの Felix Auth を `ORIGIN=http://localhost:4318` で起動します。CLI は同じ OS ユーザーの開発用キーを読みます。認証とアプリには別々のホスト名を使い、URL に末尾の `/` やパスを含めません。HTTP は開発時の `localhost` と `127.0.0.1` でポートを指定した場合に限ります。
+2. `npx felix deploy` を実行します。Felix Auth がアプリ名ごとに公開クライアント `default` を登録し、初回に `client_id` を発行します。再実行時も ID は同じです。戻り先は `origin` 直下の `/` 一つで、変更すると旧 URL は使えなくなります。環境ごとに発行元を分けてください。
+3. `frontend` を指定すると、CLI が公開 ID と発行元を指定の環境変数で `webDir` の Vite に渡します。ビルドしたファイルの配信はアプリ側で行います。`/auth/me` と `/graphql` は同じオリジンで API に転送します。
+4. 開発時は `npx felix start` と `npx felix dev` を別々の端末で実行します。`dev` と `build` は登録情報を読み取るだけです。別のビルド環境からは `npx felix oauth2client get default --json` で `clientId` と `issuer` を取得できます。
 
-両 URL ともパスや末尾のスラッシュを含めず、Cookie が混ざらないようホスト名を分けます。HTTP は開発用の `localhost` と `127.0.0.1` でポート指定がある場合だけ使えます。この場合は `SESSION_SECRET` を省略すると起動ごとにセッション鍵を生成します。HTTPS 環境では `openssl rand -hex 32` で生成した `SESSION_SECRET` を同じ環境の API 間で共有してください。
+クラウドでは HTTPS を使い、信頼できるデプロイ環境にだけ `FELIX_DEPLOY_ISSUER`（`auth.issuer` と同じ URL）と `FELIX_DEPLOY_TOKEN`（Felix Auth に設定した登録用キー）を設定します。このキーには同じ発行元のアプリを登録・変更する権限があります。アプリの実行環境やフロントには配布せず、未確認のコードに渡さないでください。
+
+#### フロントでログインする
+
+```ts
+import { createAuthClient } from "@felix/sdk/browser";
+
+const auth = createAuthClient({
+  issuer: import.meta.env.VITE_FELIX_ISSUER,
+  clientId: import.meta.env.VITE_FELIX_CLIENT_ID,
+  onSessionChange: () => location.reload(), // 別タブでログイン・ログアウトした場合
+});
+
+await auth.handleCallback(); // ルーターの起動前に認可コードを交換
+const res = await auth.fetch("/auth/me");
+```
+
+ログインボタンから `auth.login()`、ログアウト時に `auth.logout()` を呼び出します。GraphQL の POST にも `auth.fetch` を使います。SDK は認可コードと PKCE、DPoP を使い、ブラウザの IndexedDB に鍵とトークンを保存し、有効期限が近づくと更新します。アプリで `client_secret` や `SESSION_SECRET` を用意する必要はありません。
+
+API はリクエストごとに Felix Auth にトークンと DPoP 証明の検証を依頼し、確認済みメールを使ってアプリの DB から有効ユーザーと現在のロールを取得します。未認証は 401、利用登録がない場合は 403、認証サーバーに接続できない場合は 503 を返します。
 
 ## CLI でユーザーを事前登録する
 
@@ -129,6 +155,8 @@ CLI は `felix.config.ts` の DB 接続設定と `auth.userProfile` を使いま
 
 `auth.userProfile.identity` を `usernameField: "email"` に置き換え、ユーザーのメール列を用意します。旧ユーザーには本人の確認が取れたアドレスを設定し、既存 ID・ロール・担当データを維持してください。`--subject` は廃止しました。[サンプルの移行手順](https://github.com/felix-platform/felix-sample-app#初期化と既存dbの扱い)も参照してください。
 
+`provider: "oidc"` のセッションには次の規則が適用されます。
+
 1. SDK は `openid email` を要求し、ID トークンの署名、発行元、宛先、期限、nonce、`sub` を検証します。信頼する IdP による `email_verified: true` と有効な `email` が必要です。
 2. ログインごとに正規化したメールで照合します。該当する有効ユーザーが 1 件で、ロールがある場合にだけ、アプリのユーザー ID でセッションを発行します。IdP のアカウント ID は照合に使いません。
 3. 署名済みセッションにはメールとの紐付けを検証する HMAC が入ります。旧版のセッションは再ログインが必要です。登録メールの変更や無効化は次の API リクエストから反映されます。
@@ -137,7 +165,7 @@ CLI は `felix.config.ts` の DB 接続設定と `auth.userProfile` を使いま
 
 ## 任意のログイン処理を追加する
 
-既定では、あらかじめ登録した有効なユーザーだけがログインできます。アプリごとに `auth.hooks.beforeLogin` を指定すると、OIDC の ID トークンを検証後、ユーザーを照合する前に処理を追加できます。フックはログインのたびに実行されます。セッションの確認や GraphQL のリクエストでは実行されません。
+既定では、あらかじめ登録した有効なユーザーだけがログインできます。`provider: "oidc"` のアプリで `auth.hooks.beforeLogin` を指定すると、OIDC の ID トークンを検証後、ユーザーを照合する前に処理を追加できます。フックはログインのたびに実行されます。セッションの確認や GraphQL のリクエストでは実行されません。
 
 1. `claims` には検証済みの ID トークンの内容が入り、`email` は正規化済みです。メールが未確認の場合はフックを実行しません。
 2. `db` はサーバーの DB 接続ロールで実行する Drizzle トランザクションです。この時点ではログインユーザーの RLS は適用されません。`tables` から `userProfile` に対応する `users`、`roles`、列名の設定 `profile` を参照できます。
@@ -434,6 +462,7 @@ packages/
 ├── sdk/
 │   ├── index.ts                    # 認証・API・Worker を組み立て、API の DBOSClient を作成・破棄する
 │   ├── cli.ts                      # felix コマンドで設定を読み、起動・移行・型生成を実行する
+│   ├── deploy.ts                   # 公開クライアントの登録と照会、フロント用の変数名の検証を行う
 │   ├── dbos.ts                     # DBOS の管理テーブルを初期化し、キュー登録権限と ctx.dbos の型を定義する
 │   ├── createUser.ts               # アプリの DB にメールと既存ロールを持つユーザーを登録する
 │   ├── databaseAuth.ts             # beforeLogin に DB を渡し、有効ユーザーとロールを照合する
@@ -454,10 +483,13 @@ packages/
 │   ├── exposedTablesPlugin.ts      # graphql.expose にないテーブルを PostGraphile の自動生成から外す
 │   ├── httpServer.ts               # Hono に認証と GraphQL のルートを登録し、リクエストの送信元を検証する
 │   └── viewerPermissionsPlugin.ts  # 操作可否を返す viewerCanXXX フィールドを GraphQL に追加する
+├── browser/
+│   └── index.ts                    # ブラウザのログイン、トークン更新、API 呼び出しとログアウトを行う
 └── auth/
     ├── index.ts                    # ログイン・コールバック・ユーザー取得・ログアウトとセッション確認を処理する
     ├── email.ts                    # CLI とログインでメールアドレスを検証し、表記をそろえる
-    ├── managed.ts                  # Felix Auth の公開 ID と戻り先を確認し、登録画面へ案内する
+    ├── managed.ts                  # Felix Auth とアプリの URL を検証する
+    ├── resource.ts                 # トークンと DPoP 証明を Felix Auth に照会し、利用者を特定する
     ├── oidc.ts                     # 接続先を検証し、IdP と通信する OIDC クライアントを作る
     └── tokens.ts                   # セッション JWT の署名・検証とログイン中の一時データの暗号化・復号を行う
 ```

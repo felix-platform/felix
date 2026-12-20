@@ -11,7 +11,8 @@ const createUsage =
   "felix user create --email <email> --role <code> [--name <name>] [--config path]";
 const usage =
   "felix <start|worker|generate|migrate|codegen|export-schema> [--config path] [--name migration]\n" +
-  "felix auth deploy [--config path]\n" +
+  "felix <deploy|dev|build> [--config path]\n" +
+  "felix oauth2client get default [--json] [--config path]\n" +
   createUsage;
 
 function findUp(dir: string, name: string) {
@@ -24,10 +25,19 @@ function findUp(dir: string, name: string) {
   }
 }
 
-function tool(cwd: string, name: string, args: string[]) {
+function tool(
+  cwd: string,
+  name: string,
+  args: string[],
+  env?: NodeJS.ProcessEnv,
+) {
   const path = findUp(cwd, "node_modules/.bin/" + name);
   if (!path) throw Error(name + " is not installed. Run npm ci.");
-  execFileSync(process.execPath, [path, ...args], { cwd, stdio: "inherit" });
+  execFileSync(process.execPath, [path, ...args], {
+    cwd,
+    env,
+    stdio: "inherit",
+  });
 }
 
 async function main() {
@@ -36,6 +46,7 @@ async function main() {
     tokens: true,
     options: {
       config: { type: "string" },
+      json: { type: "boolean" },
       name: { type: "string" },
       email: { type: "string" },
       role: { type: "string" },
@@ -48,7 +59,11 @@ async function main() {
     return;
   }
   const { email, name, role } = values;
-  const deployAuth = command === "auth" && action === "deploy";
+  const readClient =
+    command === "oauth2client" &&
+    action === "get" &&
+    positionals[2] === "default";
+  if (values.json && !readClient) throw Error(usage);
   let user: UserInput | undefined;
   if (command === "user") {
     if (
@@ -63,7 +78,7 @@ async function main() {
       throw Error(createUsage);
     user = { email, name, role };
   } else if (
-    positionals.length !== (deployAuth ? 2 : 1) ||
+    positionals.length !== (readClient ? 3 : 1) ||
     (name !== undefined && command !== "generate") ||
     email !== undefined ||
     role !== undefined
@@ -82,7 +97,55 @@ async function main() {
   async function loadConfig(): Promise<ReturnType<typeof defineConfig>> {
     return (await import(pathToFileURL(file).href)).default;
   }
-  if (deployAuth) return (await loadConfig()).deployAuth();
+  if (
+    readClient ||
+    command === "deploy" ||
+    command === "dev" ||
+    command === "build"
+  ) {
+    const config = await loadConfig();
+    if ((command === "dev" || command === "build") && !config.frontend)
+      throw Error("Configure frontend before running felix dev or build");
+    const client = await config.publicClient(command === "deploy");
+    if (readClient) {
+      console.log(values.json ? JSON.stringify(client) : client.clientId);
+      return;
+    }
+    console.log(
+      "Felix Auth",
+      client.name,
+      client.clientId,
+      client.redirectURIs[0],
+    );
+    if (config.frontend) {
+      // Build with the declared public variables only. Never forward database
+      // credentials, deploy tokens or other backend settings to Vite.
+      const env: NodeJS.ProcessEnv = {
+        [config.frontend.clientId]: client.clientId,
+        [config.frontend.issuer]: client.issuer,
+      };
+      for (const key of [
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "SystemRoot",
+        "LANG",
+        "CI",
+        "API_PORT",
+      ])
+        if (process.env[key]) env[key] = process.env[key];
+      tool(
+        resolve(cwd, config.webDir),
+        "vite",
+        command === "dev" ? [] : ["build"],
+        env,
+      );
+    }
+    return;
+  }
   if (user) {
     const config = await loadConfig();
     const { createUser } = await import("./createUser.js");
