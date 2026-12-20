@@ -75,6 +75,7 @@ data "azapi_resource" "host" {
     variables  = "properties.template.containers[0].env[].name"
     references = "properties.template.containers[0].env[?secretRef].{name:name,ref:secretRef}"
     settings   = "properties.template.containers[0].env[?name=='PGHOST' || name=='PGDATABASE' || name=='PGUSER' || name=='ORIGIN' || name=='DEPLOYMENT'].{name:name,value:value}"
+    otp_mail   = "properties.template.containers[0].env[?name=='STAGING_OTP_FROM' || name=='STAGING_OTP_RECIPIENT'].{name:name,value:value}"
     overrides  = "properties.template.containers[0].[command,args,volumeMounts,probes] | [?@]"
   }
 }
@@ -85,9 +86,19 @@ locals {
   host       = data.azapi_resource.host.output
   settings   = { for item in local.host.settings : item.name => item.value }
   references = { for item in local.host.references : item.name => item.ref }
-  required   = toset(concat(["ADMIN_PASSWORD", "BETTER_AUTH_SECRET", "PGPASSWORD"], var.smtp == null ? [] : ["SMTP_PASSWORD"]))
+  # Preserve an existing single-recipient setup. Never read the connection string.
+  otp_addresses = ["STAGING_OTP_FROM", "STAGING_OTP_RECIPIENT"]
+  otp_secret    = "STAGING_OTP_AZURE_CONNECTION_STRING"
+  otp_present   = length(setintersection(local.host.variables, concat(local.otp_addresses, [local.otp_secret]))) > 0
+  otp_mail      = { for item in local.host.otp_mail : item.name => sensitive(item.value) }
+  required = toset(concat(
+    ["ADMIN_PASSWORD", "BETTER_AUTH_SECRET", "PGPASSWORD"],
+    var.smtp == null ? [] : ["SMTP_PASSWORD"],
+    local.otp_present ? [local.otp_secret] : []
+  ))
   env = merge(
     local.settings,
+    local.otp_mail,
     { NODE_ENV = "production" },
     var.target.other_environment_origin == null ? {} : { OTHER_ENVIRONMENT_ORIGIN = var.target.other_environment_origin },
     var.smtp == null ? {} : {
@@ -122,6 +133,13 @@ resource "azapi_update_resource" "release" {
   response_export_values = []
   lifecycle {
     prevent_destroy = true
+    precondition {
+      condition = !local.otp_present || (
+        var.target.environment == "staging" &&
+        alltrue([for key in local.otp_addresses : can(regex("^[^ @,;<>]+@[^ @,;<>]+$", local.otp_mail[key]))])
+      )
+      error_message = "Staging OTP requires one sender, one recipient and an Azure connection secret reference on staging only."
+    }
     precondition {
       condition = (
         "https://${local.host.fqdn}" == var.target.origin && local.host.port == 8080 &&
