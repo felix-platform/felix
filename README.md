@@ -73,21 +73,9 @@ export default defineConfig({
 
 **v0.19 からの移行**　従来の `auth.appId` と同じ値を `name` に設定し、`auth.users` と `auth.roles` の代わりに上の `userProfile` で対応関係を指定します。`engine` は `graphql`、`engine.role` は `graphql.dbRole` に変更し、`expose` を追加して `worker.name` を削除します。旧 Worker 名が `<name>-worker` と異なる場合は、切り替え前に実行中のジョブを確認してください。`config.authTables()` を使ったスクリプトは `users.table` と `roles.table` で Drizzle のテーブルを参照できます。
 
-| コマンド | 処理 |
-| --- | --- |
-| `felix generate --name initial` | Drizzle Kit で移行 SQL を生成 |
-| `felix migrate` | SQL を適用。worker 設定があれば DBOS を初期化し、graphql.dbRole にキュー登録用の権限を付与 |
-| `felix user create --email admin@example.com --role ADMIN` | アプリの DB にメールとロールを事前登録 |
-| `felix dev` | 登録済みの設定で API と Vite を起動 |
-| `felix build` | 認証への接続を行わず Vite でビルド |
-| `felix start` | 認証ミドルウェアと GraphQL API を起動 |
-| `felix worker` | Workflow と Schedule を読み込み、DBOS Worker を起動 |
-| `felix export-schema` | PostGraphile の `exportSchemaSDLPath` で `webDir/schema.graphql` に出力（既定は設定ファイルから見た `../web`） |
-| `felix codegen` | スキーマ出力後に webDir の codegen.ts で GraphQL Code Generator を実行 |
-
-移行にはアプリ側に `drizzle-kit`、型生成には Web 側に `@graphql-codegen/cli` が必要です。`provider: "oidc"` では従来どおり `APP_ORIGIN`、`IDP_ISSUER`、`IDP_CLIENT_ID`、`IDP_CLIENT_SECRET`、`SESSION_SECRET` を設定します。
-
 ### Felix Auth にアプリを登録する
+
+`provider: "oidc"` では従来どおり `APP_ORIGIN`、`IDP_ISSUER`、`IDP_CLIENT_ID`、`IDP_CLIENT_SECRET`、`SESSION_SECRET` を設定します。
 
 SDK v0.29.0 とアプリ登録に対応した Felix Auth を使います。リリース前はこのリポジトリで `npm ci` と `npm pack` を実行し、生成した `felix-sdk-0.29.0.tgz` をアプリで `npm install` してください。上の `auth` で `userProfile` はそのままにし、接続設定を次のように変更します。
 
@@ -143,6 +131,22 @@ const res = await auth.fetch("/auth/me");
 ログインボタンから `auth.login()`、ログアウト時に `auth.logout()` を呼び出します。GraphQL の POST にも `auth.fetch` を使います。SDK は認可コードと PKCE、DPoP を使い、ブラウザの IndexedDB に鍵とトークンを保存し、有効期限が近づくと更新します。アプリで `client_secret` や `SESSION_SECRET` を用意する必要はありません。
 
 API はリクエストごとに Felix Auth にトークンと DPoP 証明の検証を依頼し、確認済みメールを使ってアプリの DB から有効ユーザーと現在のロールを取得します。未認証は 401、利用登録がない場合は 403、認証サーバーに接続できない場合は 503 を返します。
+
+### CLI コマンド
+
+| コマンド | 処理 |
+| --- | --- |
+| `felix generate --name initial` | Drizzle Kit で移行 SQL を生成 |
+| `felix migrate` | SQL を適用。worker 設定があれば DBOS を初期化し、graphql.dbRole にキュー登録用の権限を付与 |
+| `felix user create --email admin@example.com --role ADMIN` | アプリの DB にメールとロールを事前登録 |
+| `felix dev` | 登録済みの設定で API と Vite を起動 |
+| `felix build` | 認証への接続を行わず Vite でビルド |
+| `felix start` | 認証ミドルウェアと GraphQL API を起動 |
+| `felix worker` | Workflow と Schedule を読み込み、DBOS Worker を起動 |
+| `felix export-schema` | PostGraphile の `exportSchemaSDLPath` で `webDir/schema.graphql` に出力（既定は設定ファイルから見た `../web`） |
+| `felix codegen` | スキーマ出力後に webDir の codegen.ts で GraphQL Code Generator を実行 |
+
+移行にはアプリ側に `drizzle-kit`、型生成には Web 側に `@graphql-codegen/cli` が必要です。
 
 ## CLI でユーザーを事前登録する
 
