@@ -11,7 +11,7 @@ export function felixSettings(config: FelixAuth) {
     throw Error(
       "Felix Auth の管理画面でアプリを登録し、公開クライアント ID を FELIX_IDP_CLIENT_ID に設定してください。",
     );
-  function endpoint(value: string, key: string) {
+  function endpoint(value: string | undefined, key: string) {
     if (!value || value.length > 512 || !URL.canParse(value))
       throw Error("Invalid " + key);
     const url = new URL(value);
@@ -29,8 +29,8 @@ export function felixSettings(config: FelixAuth) {
     "auth.origin",
   );
   const auth = endpoint(
-    config.issuer ?? process.env.FELIX_IDP_ISSUER ?? "http://localhost:4318",
-    "auth.issuer",
+    config.issuer ?? process.env.FELIX_IDP_ISSUER,
+    "auth.issuer (FELIX_IDP_ISSUER)",
   );
   if (auth.protocol !== app.protocol || auth.hostname === app.hostname)
     throw Error(

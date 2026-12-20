@@ -49,11 +49,7 @@ export function createResourceAuth<User extends { id: string; role: string }>(
     },
   );
   const routes = new Hono();
-  // The same web image can use the public client configured for each environment.
-  routes.get("/config", (c) => {
-    c.header("Cache-Control", "no-store");
-    return c.json({ clientId, issuer });
-  });
+  routes.get("/health", (c) => c.text("ok"));
   routes.get("/me", middleware, (c) => c.json(c.get("user")));
   return { origin, routes, middleware };
 }

@@ -7,7 +7,7 @@ on:
         type: string
         required: true
       target:
-        description: Deploy staging only or promote the same images to production
+        description: Deploy staging only or continue to production using the staged backend
         type: string
         required: true
 

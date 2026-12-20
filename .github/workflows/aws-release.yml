@@ -70,7 +70,7 @@ jobs:
           role-session-name: felix-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Check deployment target
         run: bash ../felix/infra/aws/scripts/check-target.sh
-      - name: Publish or promote immutable images
+      - name: Build the environment web image and publish immutable images
         id: images
         env:
           STAGING_AWS_ACCOUNT_ID: ${{ vars.STAGING_AWS_ACCOUNT_ID }}

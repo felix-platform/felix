@@ -111,6 +111,8 @@ async function main() {
       "CI",
       "API_PORT",
       "APP_ORIGIN",
+      "VITE_FELIX_IDP_CLIENT_ID",
+      "VITE_FELIX_IDP_ISSUER",
     ])
       if (process.env[key]) env[key] = process.env[key];
     if (command === "build") {

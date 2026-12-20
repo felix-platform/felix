@@ -18,7 +18,7 @@ API、管理画面、ログイン画面は1つのイメージで起動する。W
 1. ステージングと本番を分け、それぞれのアプリ基盤に対応する認証サーバーの HTTPS オリジンを `felix_idp_issuer` として指定する。
 2. 同じ環境の Felix Auth に管理者でサインインする。「アプリケーションを作成」で「Felix SDK（公開クライアント）」を選び、アプリ名とアプリ側の `deployment.origin` 末尾に `/` を加えた URL を入力する。
 3. 発行された公開 ID をアプリの GitHub Environment の **Variables** に `FELIX_IDP_CLIENT_ID` として保存する。Azure は `staging`・`production`、AWS は `aws-staging`・`aws-production` を使う。値は環境ごとに発行する。
-4. アプリを配備し、`/auth/config` の `clientId` と `issuer` が管理画面の値に一致することを確認する。ログイン後、登録した URL に戻ることも確認する。
+4. アプリを配備する。Web はビルド時、API は起動時に同じ公開 ID と発行元を受け取る。ブラウザのログイン先と `client_id` が対象環境と一致し、ログイン後に登録した URL に戻ることを確認する。
 
 配備ジョブは公開 ID の有無と形式を確認する。ID と戻り先の変更は管理者だけが管理画面で行う。
 

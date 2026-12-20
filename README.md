@@ -17,7 +17,7 @@ PostgreSQL と TypeScript を使う業務アプリ向けの SDK です。[顧客
 
 ## アプリに導入する
 
-Node.js 22.20 以上を使います。以下は従来の OIDC 設定を使う配布済みの v0.28.0 の例です。Felix Auth を設定ファイルから登録するには、[v0.29.0 の導入手順](#felix-auth-にアプリを登録する)を参照してください。
+Node.js 22.20 以上を使います。以下は従来の OIDC 設定を使う配布済みの v0.28.0 の例です。Felix Auth で公開クライアントを手動登録するには、[v0.29.0 の導入手順](#felix-auth-にアプリを登録する)を参照してください。
 
 ```sh
 npm install https://github.com/felix-platform/felix/releases/download/v0.28.0/felix-sdk-0.28.0.tgz
@@ -109,24 +109,28 @@ auth: {
 
 1. 対象環境の Felix Auth 管理画面から「アプリケーション」→「アプリケーションを作成」を開き、「Felix SDK（公開クライアント）」を選択します。
 2. 任意の表示名と、そのアプリのトップページの URL を1件指定し、「作成」を押します。戻り先は `APP_ORIGIN` 直下の `/` です。認証サーバーとアプリには別のホスト名を使います。
-3. 発行された公開 ID を `FELIX_IDP_CLIENT_ID` に設定します。ローカルで Felix Auth を `ORIGIN=http://localhost:4318` で起動する場合の例です。管理画面の「.env をコピー」でアプリ側に貼り付けられます。
+3. 公開 ID と発行元を Web と API の両方に設定します。ローカルで Felix Auth を `ORIGIN=http://localhost:4318` で起動する場合の例です。管理画面の「.env をコピー」でアプリ側に貼り付けられます。
 
 ```dotenv
+VITE_FELIX_IDP_ISSUER=http://localhost:4318
+VITE_FELIX_IDP_CLIENT_ID=<管理画面の公開クライアントID>
 FELIX_IDP_ISSUER=http://localhost:4318
 FELIX_IDP_CLIENT_ID=<管理画面の公開クライアントID>
 APP_ORIGIN=http://127.0.0.1:5173
 ```
 
-ローカルは DB の初期化後に `npm run dev` を実行します。API 起動時に ID が未設定ならエラーになります。ビルドや DB 移行に ID は不要です。クラウドでは [Azure](infra/azure) または [AWS](infra/aws) の基盤で `felix_idp_issuer` を指定し、対象の [GitHub Environment に公開 ID を設定](infra/auth/README.md#公開クライアントを手動で登録する)します。
+ローカルは DB の初期化後に `npm run dev` を実行します。Web は起動・ビルド時に `VITE_FELIX_IDP_*` の2項目を読み、API は起動時に `FELIX_IDP_*` でトークンの検証先と対象アプリを決めます。DB 移行に ID は不要です。クラウドでは [Azure](infra/azure) または [AWS](infra/aws) の基盤で `felix_idp_issuer` を指定し、対象の [GitHub Environment に公開 ID を設定](infra/auth/README.md#公開クライアントを手動で登録する)します。
 
 起動と配備は認証 DB へアプリを登録しません。URL を変更するときは管理画面で登録済みのアプリを編集します。ID は変わりません。
 
 #### フロントでログインする
 
 ```ts
-import { createManagedAuthClient } from "@felix/sdk/browser";
+import { createAuthClient } from "@felix/sdk/browser";
 
-const auth = createManagedAuthClient({
+const auth = createAuthClient({
+  clientId: import.meta.env.VITE_FELIX_IDP_CLIENT_ID,
+  issuer: import.meta.env.VITE_FELIX_IDP_ISSUER,
   onSessionChange: () => location.reload(), // 別タブでログイン・ログアウトした場合
 });
 
@@ -134,7 +138,7 @@ await auth.handleCallback(); // ルーターの起動前に認可コードを交
 const res = await auth.fetch("/auth/me");
 ```
 
-ブラウザが同一オリジンの `GET /auth/config` から公開 ID と発行元を読みます。API は設定された値を返します。同じ Web イメージをステージングと本番で使えます。
+ブラウザの SDK は Web に埋め込んだ公開 ID と発行元を直接使います。公開するのはこの2項目だけです。ステージングと本番の Web は各環境でビルドし、値を変更したら再ビルドして配備します。バックエンドのイメージは両環境で共通です。
 
 ログインボタンから `auth.login()`、ログアウト時に `auth.logout()` を呼び出します。GraphQL の POST にも `auth.fetch` を使います。SDK は認可コードと PKCE、DPoP を使い、ブラウザの IndexedDB に鍵とトークンを保存し、有効期限が近づくと更新します。アプリで `client_secret` や `SESSION_SECRET` を用意する必要はありません。
 

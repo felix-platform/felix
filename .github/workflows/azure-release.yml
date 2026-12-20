@@ -72,7 +72,7 @@ jobs:
           subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
       - name: Check deployment target
         run: bash ../felix/infra/azure/scripts/check-target.sh
-      - name: Publish or promote immutable images
+      - name: Build the environment web image and publish immutable images
         id: images
         env:
           STAGING_REGISTRY_ID: ${{ vars.STAGING_REGISTRY_ID }}

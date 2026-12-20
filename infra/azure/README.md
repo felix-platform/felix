@@ -8,7 +8,9 @@
 
 基盤の `felix_idp_issuer` に、同じ環境の認証サーバーの HTTPS オリジンを設定する。基盤作成後に[管理画面でアプリを登録](../auth/README.md#公開クライアントを手動で登録する)し、GitHub Environment（`staging` と `production`）の Variables に公開 ID を `FELIX_IDP_CLIENT_ID` として保存する。GitHub Actions はこの値を `TF_VAR_felix_idp_client_id` でアプリの Terraform へ渡す。アプリ側のリリース用ルートで `variable "felix_idp_client_id" { type = string }` を定義し、アプリモジュールに `felix_idp_client_id = var.felix_idp_client_id` を渡す。
 
-API は `FELIX_IDP_ISSUER`、`FELIX_IDP_CLIENT_ID`、`APP_ORIGIN` を受け取り、`/auth/config` で公開 ID と発行元を返す。ヘルスチェックもこの URL を使う。以下のサーバーアプリの登録、ID・シークレット設定、`/auth/callback` は `felix_idp_issuer` を省略した従来の OIDC アプリにだけ適用する。
+Web の Dockerfile はビルド用ステージで `ARG VITE_FELIX_IDP_CLIENT_ID` と `ARG VITE_FELIX_IDP_ISSUER` を定義する。[イメージ作成処理](scripts/images.sh) が環境ごとの公開 ID と発行元だけを渡す。API は実行時に `FELIX_IDP_ISSUER`、`FELIX_IDP_CLIENT_ID`、`APP_ORIGIN` を受け取る。公開 ID や発行元を変更したら Web を再ビルドし、API と一緒に配備する。
+
+以下のサーバーアプリの登録、ID・シークレット設定、`/auth/callback` は `felix_idp_issuer` を省略した従来の OIDC アプリにだけ適用する。
 
 ## モジュール構成
 
@@ -56,7 +58,7 @@ Worker は既定で有効。Worker を使わないアプリでは、初回構築
 
 ## GitHub Actions から公開する
 
-呼び出し元の `main` から [azure.yml](../../.github/workflows/azure.yml) を呼ぶ。`application` は基盤の `name` と一致させる。`target` が `staging` なら staging だけに公開する。`production` なら staging の成功後、同じ実行で得た2つのイメージをダイジェスト指定で本番へコピーする。
+呼び出し元の `main` から [azure.yml](../../.github/workflows/azure.yml) を呼ぶ。`application` は基盤の `name` と一致させる。`target` が `staging` なら staging だけに公開する。`production` なら staging の成功後、同じ実行で得たバックエンドをダイジェスト指定で本番へコピーする。Felix Auth を使う Web は同じコミットから本番用にビルドするため、本番の公開用 ID にも本番 ACR へのプッシュ権限が必要。従来の OIDC アプリは Web もコピーする。
 
 ```yaml
 name: Deploy to Azure
@@ -90,7 +92,7 @@ jobs:
 
 ## イメージと権限の契約
 
-- 各環境の ACR に `web`、`backend` を登録し、`sha256:` で始まるダイジェストを渡す。Web は 8080 番で配信し、`/auth/*` と `/graphql` を API に中継する。Felix Auth は `/auth/config`、従来の OIDC は `/auth/me` が HTTP 200 を返すと準備完了になる。
+- 各環境の ACR に `web`、`backend` を登録し、`sha256:` で始まるダイジェストを渡す。Web は 8080 番で配信し、`/auth/*` と `/graphql` を API に中継する。Felix Auth は `/auth/health`、従来の OIDC は `/auth/me` が HTTP 200 を返すと準備完了になる。
 - `backend` の既定コマンドで API が起動する。Worker は同一イメージの `node node_modules/.bin/felix worker` を実行する。出力先は `worker_output_path` にマウントする。Azure Files はアプリ用サブネットから利用する。
 - 従来の OIDC の場合のみ API の Key Vault に `idp-issuer`、`idp-client-id`、`idp-client-secret` を別途設定する。API のセッション鍵は環境ごとに生成する。Worker の読み取り権限は実行用の `database-url` に限定する。
 - Job の `DATABASE_URL` は管理用 Vault の `felix_migrator`、`RUNTIME_DATABASE_URL` は `felix_runtime` 用。Job の `command` でアプリ固有のマイグレーション、実行用ログインの作成と権限設定、マスター投入を行う。通常の API と Worker は後者の URL だけを `DATABASE_URL` で受け取る。

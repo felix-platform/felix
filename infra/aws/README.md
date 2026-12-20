@@ -8,7 +8,9 @@ Felix アプリを Amazon ECS on Fargate と Amazon RDS for PostgreSQL に配置
 
 基盤の `felix_idp_issuer` に、同じ環境の認証サーバーの HTTPS オリジンを設定する。基盤作成後に[管理画面でアプリを登録](../auth/README.md#公開クライアントを手動で登録する)し、GitHub Environment（`aws-staging` と `aws-production`）の Variables に公開 ID を `FELIX_IDP_CLIENT_ID` として保存する。GitHub Actions はこの値を `TF_VAR_felix_idp_client_id` でアプリの Terraform へ渡す。アプリ側のリリース用ルートで `variable "felix_idp_client_id" { type = string }` を定義し、アプリモジュールに `felix_idp_client_id = var.felix_idp_client_id` を渡す。
 
-API は `FELIX_IDP_ISSUER`、`FELIX_IDP_CLIENT_ID`、`APP_ORIGIN` を受け取り、`/auth/config` で公開 ID と発行元を返す。ヘルスチェックもこの URL を使う。以下のサーバーアプリの登録、ID・シークレット設定、`/auth/callback` は `felix_idp_issuer` を省略した従来の OIDC アプリにだけ適用する。
+Web の Dockerfile はビルド用ステージで `ARG VITE_FELIX_IDP_CLIENT_ID` と `ARG VITE_FELIX_IDP_ISSUER` を定義する。[イメージ作成処理](scripts/images.sh) が環境ごとの公開 ID と発行元だけを渡す。API は実行時に `FELIX_IDP_ISSUER`、`FELIX_IDP_CLIENT_ID`、`APP_ORIGIN` を受け取る。公開 ID や発行元を変更したら Web を再ビルドし、API と一緒に配備する。
+
+以下のサーバーアプリの登録、ID・シークレット設定、`/auth/callback` は `felix_idp_issuer` を省略した従来の OIDC アプリにだけ適用する。
 
 ## 基盤を作る
 
@@ -51,7 +53,7 @@ output "deployment" {
 2. アプリ側の `infra/aws/migration` が [ecs-task](modules/ecs-task) に `workload = "migrate"`、`deployment`、`backend_digest` と `command` を渡し、`task_definition` に ARN を出力する。公開処理は Fargate で1タスクだけ実行し、その ARN と終了コードを照合する。
 3. 成功後、`infra/aws/apps` が [ecs-services](modules/ecs-services) に `deployment`、`backend_digest` と `web_digest` を渡す。`origin` と `services`（サービス名から対象タスク定義 ARN への対応）を出力する。公開処理は稼働数と実際のリビジョンを照合し、旧版へのロールバックも検出する。
 
-実行時は Web と API を[同じ Fargate タスク](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-task-networking.html)に配置する。ALB は Web の 8080 番に接続し、Felix Auth では `/auth/config`、従来の OIDC では `/auth/me` に HTTP 200 が返ることを確認する。Web は `/auth` と `/graphql` を同一タスク内の API へ転送する。API は1タスク、本番は2タスクで稼働する。Worker は別のサービスで1タスクを維持し、更新時に旧タスクを先に停止する。
+実行時は Web と API を[同じ Fargate タスク](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-task-networking.html)に配置する。ALB は Web の 8080 番に接続し、Felix Auth では `/auth/health`、従来の OIDC では `/auth/me` に HTTP 200 が返ることを確認する。Web は `/auth` と `/graphql` を同一タスク内の API へ転送する。API は1タスク、本番は2タスクで稼働する。Worker は別のサービスで1タスクを維持し、更新時に旧タスクを先に停止する。
 
 ### コンテナの契約
 
@@ -62,7 +64,7 @@ output "deployment" {
 
 ## GitHub Actions
 
-アプリの `main` から [aws.yml](../../.github/workflows/aws.yml) を呼ぶ。`target` は `staging` か `production`。本番を指定すると、同じ実行で成功した staging の両イメージをダイジェストで指定し、同じリージョンの本番 ECR にコピーする。[環境別ジョブ](../../.github/workflows/aws-release.yml)は [GitHub.com の job コンテキスト](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)で共通スクリプトを同じ SHA から取得する。
+アプリの `main` から [aws.yml](../../.github/workflows/aws.yml) を呼ぶ。`target` は `staging` か `production`。本番を指定すると staging に成功したバックエンドをダイジェストで指定し、同じリージョンの本番 ECR にコピーする。Felix Auth を使う Web は同じコミットから本番用にビルドする。従来の OIDC アプリは Web もコピーする。[環境別ジョブ](../../.github/workflows/aws-release.yml)は [GitHub.com の job コンテキスト](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)で共通スクリプトを同じ SHA から取得する。
 
 ```yaml
 permissions: {}
@@ -80,6 +82,6 @@ jobs:
 ```
 
 - 呼び出し側の GitHub Environments は `aws-staging` と `aws-production`。デプロイ元を `main` に限定し、本番には承認者を設定する。環境変数として `AWS_DEPLOYMENT`（`deployment` 出力の JSON）、`AWS_DEPLOY_ROLE_ARN`、`TF_STATE_BUCKET` を設定する。AWS の固定アクセスキーは使わない。
-- [github.tf](github.tf) の `github` に `repository` と `release_bucket` を指定すると既存の GitHub OIDC プロバイダーを使ってロールを作る。`repository` には [OIDC の subject](https://docs.github.com/en/actions/reference/security/oidc) の `repo:` と `:environment:` の間を指定する。別アカウントの staging を使う場合は、本番の `github.staging_account_id` と GitHub 変数 `STAGING_AWS_ACCOUNT_ID` を合わせ、staging 側の両 ECR から本番の公開ロールへの読み取りを許可する。
+- [github.tf](github.tf) の `github` に `repository` と `release_bucket` を指定すると既存の GitHub OIDC プロバイダーを使ってロールを作る。`repository` には [OIDC の subject](https://docs.github.com/en/actions/reference/security/oidc) の `repo:` と `:environment:` の間を指定する。別アカウントの staging を使う場合は、本番の `github.staging_account_id` と GitHub 変数 `STAGING_AWS_ACCOUNT_ID` を合わせ、コピー対象の staging 側 ECR リポジトリから本番の公開ロールへの読み取りを許可する。
 - ロールは基盤 state と秘密値を直接読めない。タスク定義を変更し移行タスクを起動できるため、リポジトリと Environment の保護、ワークフロー変更のレビューを行う。独自ロールを使う場合は `github` を省略し、[ポリシー](modules/github-actions/main.tf)を参考に権限を設定する。
 - [公開スクリプト](scripts/release.sh)は S3 の `release/<アプリ名>/<環境名>/migration.tfstate` と `apps.tfstate` をロックして使う。タスク定義の同一ファミリー内での新リビジョン作成を除き、削除を含む計画で停止する。旧タスク定義は残る。不要な ECR イメージやタスク定義を整理するときは、稼働中と復旧用のリビジョンを確認する。

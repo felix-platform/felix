@@ -94,7 +94,7 @@ resource "azurerm_container_app" "api" {
         readiness_probe {
           transport               = "HTTP"
           port                    = 8080
-          path                    = local.target.felix_idp_issuer == null ? "/auth/me" : "/auth/config"
+          path                    = local.target.felix_idp_issuer == null ? "/auth/me" : "/auth/health"
           interval_seconds        = 5
           failure_count_threshold = 12
         }
