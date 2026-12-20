@@ -26,26 +26,26 @@ Felix は PostgreSQL と TypeScript を使う業務アプリ向けの SDK です
 
 ## Felix Auth への接続方式
 
-ローカル・ステージング・本番の各環境で、管理者が Felix Auth の「アプリケーション」からアプリを手動登録します。使う SDK に合わせて接続方式と戻り先を選びます。
+ローカル・ステージング・本番の各環境で、管理者が Felix Auth の「アプリケーション」からアプリを手動登録します。SDK v0.29.0 は次の2方式に対応しています。アプリの実装に合わせて接続方式と戻り先を選びます。
 
 | 利用例 | 管理画面で選ぶ方式 | 登録する戻り先の例 | 設定先 |
 | --- | --- | --- | --- |
-| SDK v0.28.0（`provider: "oidc"`） | サーバーアプリ（シークレットあり） | `https://app.example.org/auth/callback` | API に発行元・クライアント ID・シークレットを設定 |
+| サーバーで認証するアプリ（`provider: "oidc"`） | サーバーアプリ（シークレットあり） | `https://app.example.org/auth/callback` | API に発行元・クライアント ID・シークレットを設定 |
 | [顧客管理サンプル](https://github.com/felix-platform/felix-sample-app#felix-auth-の接続設定)（`provider: "felix"`） | Felix SDK（公開クライアント） | `https://crm.example.org/` | Web と API に同じ発行元・公開クライアント ID を設定。シークレットは不要 |
 
-顧客管理サンプルの Web と API は、[リリース前の SDK v0.29.0](https://github.com/felix-platform/felix/commit/3fca7bc231672d9f8881182e00190eb2ebc3fa77) の特定コミットを使います。Web はビルド時に `VITE_FELIX_IDP_ISSUER` と `VITE_FELIX_IDP_CLIENT_ID` を読み、API は起動時に `FELIX_IDP_ISSUER`、`FELIX_IDP_CLIENT_ID`、`APP_ORIGIN` を読みます。`npm run dev` や配備時にアプリは自動登録されません。
+顧客管理サンプルでは、Web はビルド時に `VITE_FELIX_IDP_ISSUER` と `VITE_FELIX_IDP_CLIENT_ID` を読み、API は起動時に `FELIX_IDP_ISSUER`、`FELIX_IDP_CLIENT_ID`、`APP_ORIGIN` を読みます。`npm run dev` や配備時にアプリは自動登録されません。
 
-次の導入例で使う [SDK v0.28.0](https://github.com/felix-platform/felix/releases/tag/v0.28.0) の [OIDC クライアント](packages/auth/oidc.ts) は `APP_ORIGIN` に `/auth/callback` を付けた URL を使います。上の例では `APP_ORIGIN=https://app.example.org` です。API の環境変数は次のように設定します。
+サーバー側の [OIDC クライアント](packages/auth/oidc.ts) は `APP_ORIGIN` に `/auth/callback` を付けた URL を使います。上の例では `APP_ORIGIN=https://app.example.org` です。API の環境変数は次のように設定します。
 
 - 管理画面でコピーした `FELIX_IDP_ISSUER`、`FELIX_IDP_CLIENT_ID`、`FELIX_IDP_CLIENT_SECRET` は、順に `IDP_ISSUER`、`IDP_CLIENT_ID`、`IDP_CLIENT_SECRET` に読み替えます。
 - `SESSION_SECRET` はアプリ側で生成したランダムな32バイトを64桁の16進数で指定します。シークレットは Web に渡しません。
 
 ## アプリに導入する
 
-Node.js 22.20 以上を使います。以下は従来の OIDC 設定を使う配布済みの v0.28.0 の例です。Felix Auth で公開クライアントを手動登録するには、[v0.29.0 の導入手順](#felix-auth-にアプリを登録する)を参照してください。
+Node.js 22.20 以上で [SDK v0.29.0](https://github.com/felix-platform/felix/releases/tag/v0.29.0) をインストールします。以下はサーバーアプリの設定例です。公開クライアントを使う場合は [Felix Auth への登録手順](#felix-auth-にアプリを登録する)も参照してください。
 
 ```sh
-npm install https://github.com/felix-platform/felix/releases/download/v0.28.0/felix-sdk-0.28.0.tgz
+npm install https://github.com/felix-platform/felix/releases/download/v0.29.0/felix-sdk-0.29.0.tgz
 npx felix --help
 ```
 
@@ -102,7 +102,7 @@ export default defineConfig({
 
 `provider: "oidc"` では従来どおり `APP_ORIGIN`、`IDP_ISSUER`、`IDP_CLIENT_ID`、`IDP_CLIENT_SECRET`、`SESSION_SECRET` を設定します。
 
-SDK v0.29.0 とアプリ登録に対応した Felix Auth を使います。リリース前はこのリポジトリで `npm ci` と `npm pack` を実行し、生成した `felix-sdk-0.29.0.tgz` をアプリで `npm install` してください。上の `auth` で `userProfile` はそのままにし、接続設定を次のように変更します。
+公開クライアントには Felix Auth v1.1.0 以降を使います。Web と API の両方に同じ SDK をインストールし、上の `auth` で `userProfile` を維持したまま `provider` を `"felix"` に変更します。
 
 ```ts
 auth: {
