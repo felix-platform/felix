@@ -13,6 +13,8 @@
 
 運用リポジトリの `infra/environments/<application>-<environment>/main.tf` に専用の Azure Blob バックエンドと次の設定を用意する。`<commit>` はワークフローとモジュールで同じ40桁の Felix コミット SHA を指定する。`terraform providers lock -platform=linux_amd64` で作成した `.terraform.lock.hcl` を各ルートに含める。
 
+以前の構成から更新する場合は、モジュールの参照先と、呼び出し側でパスを検証している箇所を一緒に `infra/azure/auth/existing` に変更する。Terraform のモジュール名と state のキーはそのまま使う。
+
 ```hcl
 terraform {
   required_providers {
@@ -23,7 +25,7 @@ terraform {
 provider "azapi" {}
 
 module "felix_auth" {
-  source = "git::https://github.com/felix-platform/felix.git//infra/auth/azure/existing?ref=<commit>"
+  source = "git::https://github.com/felix-platform/felix.git//infra/azure/auth/existing?ref=<commit>"
   image  = trimspace(file("${path.module}/../../felix-auth/image.txt"))
   target = {
     application              = "login"

@@ -32,7 +32,7 @@ provider "azurerm" {
 }
 
 module "auth" {
-  source = "../../azure"
+  source = "../"
 
   felix_auth  = true
   name        = var.settings.name

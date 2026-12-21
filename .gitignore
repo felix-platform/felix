@@ -11,4 +11,4 @@ dist/
 *.backend.hcl
 crash.log
 infra/**/.terraform.lock.hcl
-!infra/auth/**/.terraform.lock.hcl
+!infra/*/auth/**/.terraform.lock.hcl

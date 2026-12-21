@@ -8,7 +8,7 @@ dir=infra/aws
 if [[ -n "${AUTH_IMAGE:-}" ]]; then
   [[ "$AUTH_IMAGE" == "ghcr.io/felix-platform/felix-auth@$TF_VAR_backend_digest" ]] ||
     { echo "Release digest differs from Felix Auth image" >&2; exit 1; }
-  dir=infra/auth/aws
+  dir="$dir/auth"
 else
   : "${TF_VAR_web_digest:?Missing web digest}"
 fi

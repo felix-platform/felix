@@ -19,8 +19,8 @@ Felix は PostgreSQL と TypeScript を使う業務アプリ向けの SDK です
 
 認証サーバーと管理画面は別リポジトリ `felix-auth` で開発し、1つの Docker イメージとして非公開 GHCR に配布します。運用リポジトリから [auth.yml](.github/workflows/auth.yml) を呼び出し、`image` に `ghcr.io/felix-platform/felix-auth@sha256:…` を指定します。ステージングで確認したものと同じダイジェストを本番に使います。
 
-- [Azure・AWS に新規構築する場合](infra/auth) は、環境ごとに専用の PostgreSQL と認証サーバーを用意し、移行ジョブの成功後にサーバーを更新します。
-- [既存の Azure Container App を更新する場合](infra/auth/azure/existing) は、`existing_azure: true` を指定します。既存の URL と DB を維持します。DB 移行は自動実行されないため、スキーマ変更があるときは配備前に移行を済ませます。
+- [Azure・AWS に新規構築する場合](infra#felix-auth-をデプロイする) は、環境ごとに専用の PostgreSQL と認証サーバーを用意し、移行ジョブの成功後にサーバーを更新します。
+- [既存の Azure Container App を更新する場合](infra/azure/auth/existing) は、`existing_azure: true` を指定します。既存の URL と DB を維持します。DB 移行は自動実行されないため、スキーマ変更があるときは配備前に移行を済ませます。
 
 公開クライアントやステージングの宛先限定メール OTP を使う場合は、これらに対応した **Felix Auth v1.1.0 以降** のダイジェストを明示してください。`auth.yml` の既定値は v1.0.0 です。
 
@@ -132,7 +132,7 @@ FELIX_IDP_CLIENT_ID=<管理画面の公開クライアントID>
 APP_ORIGIN=http://127.0.0.1:5173
 ```
 
-ローカルは DB の初期化後に `npm run dev` を実行します。Web は起動・ビルド時に `VITE_FELIX_IDP_*` の2項目を読み、API は起動時に `FELIX_IDP_*` でトークンの検証先と対象アプリを決めます。DB 移行に ID は不要です。クラウドでは [Azure](infra/azure) または [AWS](infra/aws) の基盤で `felix_idp_issuer` を指定し、対象の [GitHub Environment に公開 ID を設定](infra/auth/README.md#公開クライアントを手動で登録する)します。
+ローカルは DB の初期化後に `npm run dev` を実行します。Web は起動・ビルド時に `VITE_FELIX_IDP_*` の2項目を読み、API は起動時に `FELIX_IDP_*` でトークンの検証先と対象アプリを決めます。DB 移行に ID は不要です。クラウドでは [Azure](infra/azure) または [AWS](infra/aws) の基盤で `felix_idp_issuer` を指定し、対象の [GitHub Environment に公開 ID を設定](infra#公開クライアントを手動で登録する)します。
 
 起動と配備は認証 DB へアプリを登録しません。URL を変更するときは管理画面で登録済みのアプリを編集します。ID は変わりません。
 

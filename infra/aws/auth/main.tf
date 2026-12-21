@@ -40,7 +40,7 @@ provider "aws" {
 }
 
 module "auth" {
-  source = "../../aws"
+  source = "../"
 
   felix_auth     = true
   name           = var.settings.name

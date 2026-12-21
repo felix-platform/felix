@@ -30,17 +30,14 @@ provider "aws" {
   allowed_account_ids = [var.deployment.account]
 }
 
-module "apps" {
-  source = "../../../aws/modules/ecs-services"
+module "migration" {
+  source = "../../modules/ecs-task"
 
   deployment     = var.deployment
+  workload       = "migrate"
   backend_digest = var.backend_digest
 }
 
-output "services" {
-  value = module.apps.services
-}
-
-output "origin" {
-  value = module.apps.origin
+output "task_definition" {
+  value = module.migration.arn
 }

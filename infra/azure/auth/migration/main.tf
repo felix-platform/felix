@@ -29,13 +29,13 @@ variable "backend_digest" {
   type = string
 }
 
-module "apps" {
-  source = "../../../azure/modules/container-apps"
+module "migration" {
+  source = "../../modules/container-app-job"
 
   deployment     = var.deployment
   backend_digest = var.backend_digest
 }
 
-output "origin" {
-  value = module.apps.origin
+output "job_name" {
+  value = module.migration.name
 }
