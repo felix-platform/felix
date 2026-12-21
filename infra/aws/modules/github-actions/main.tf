@@ -3,15 +3,14 @@ data "aws_iam_openid_connect_provider" "github" {
 }
 
 locals {
-  github_environment = "${var.felix_auth ? "auth-" : ""}aws-${var.environment}"
-  prefix             = "${var.name}-${var.environment}"
-  state              = "arn:aws:s3:::${var.bucket}/release/${var.name}/${var.environment}"
-  ecs                = "arn:aws:ecs:${var.region}:${var.account}"
-  cluster            = "${local.ecs}:cluster/${local.prefix}"
-  service            = "${local.ecs}:service/${local.prefix}/${local.prefix}-*"
-  family             = "${local.ecs}:task-definition/${local.prefix}-*:*"
-  registry           = "arn:aws:ecr:${var.region}:${var.account}:repository/${local.prefix}/*"
-  staging            = "arn:aws:ecr:${var.region}:${var.staging_account}:repository/${var.name}-staging/*"
+  prefix   = "${var.name}-${var.environment}"
+  state    = "arn:aws:s3:::${var.bucket}/release/${var.name}/${var.environment}"
+  ecs      = "arn:aws:ecs:${var.region}:${var.account}"
+  cluster  = "${local.ecs}:cluster/${local.prefix}"
+  service  = "${local.ecs}:service/${local.prefix}/${local.prefix}-*"
+  family   = "${local.ecs}:task-definition/${local.prefix}-*:*"
+  registry = "arn:aws:ecr:${var.region}:${var.account}:repository/${local.prefix}/*"
+  staging  = "arn:aws:ecr:${var.region}:${var.staging_account}:repository/${var.name}-staging/*"
 }
 
 resource "aws_iam_role" "release" {
@@ -25,7 +24,7 @@ resource "aws_iam_role" "release" {
       Condition = {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          "token.actions.githubusercontent.com:sub" = "repo:${var.repository}:environment:${local.github_environment}"
+          "token.actions.githubusercontent.com:sub" = "repo:${var.repository}:environment:${var.github_environment}"
         }
       }
     }]
@@ -67,7 +66,7 @@ resource "aws_iam_role_policy" "release" {
       {
         Effect   = "Allow"
         Action   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"]
-        Resource = var.felix_auth && var.environment == "production" ? [local.registry, local.staging] : [local.registry]
+        Resource = var.read_staging_images ? [local.registry, local.staging] : [local.registry]
       },
       {
         Effect   = "Allow"

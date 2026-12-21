@@ -7,13 +7,13 @@ module "task" {
   source   = "../ecs-task"
   for_each = local.workloads
 
-  deployment          = local.target
-  felix_idp_client_id = each.key == "api" ? var.felix_idp_client_id : null
-  workload            = each.key
-  backend_digest      = var.backend_digest
-  web_digest          = each.key == "api" ? var.web_digest : null
-  command             = each.key == "worker" ? ["node", "node_modules/.bin/felix", "worker"] : null
-  worker_output_path  = var.worker_output_path
+  deployment         = local.target
+  api_environment    = each.key == "api" ? var.api_environment : {}
+  workload           = each.key
+  backend_digest     = var.backend_digest
+  web_digest         = each.key == "api" ? var.web_digest : null
+  command            = each.key == "worker" ? var.worker_command : null
+  worker_output_path = var.worker_output_path
 }
 
 resource "aws_ecs_service" "app" {
@@ -35,7 +35,7 @@ resource "aws_ecs_service" "app" {
     for_each = each.key == "api" ? [local.target.target_group] : []
     content {
       target_group_arn = load_balancer.value
-      container_name   = local.target.felix_auth ? "api" : "web"
+      container_name   = var.web_digest == null ? "api" : "web"
       container_port   = 8080
     }
   }

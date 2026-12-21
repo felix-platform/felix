@@ -1,6 +1,33 @@
 # Felix のデプロイ
 
-アプリの基盤と配備手順は [AWS](aws) と [Azure](azure) に分かれている。Felix Auth の Terraform は各クラウドの `auth/` にある。
+[AWS](aws) と [Azure](azure) で同じ構成を使う。アプリと認証サーバーは別々に配備し、それぞれ専用の DB と Terraform state を持つ。
+
+| ディレクトリ | AWS | Azure | 役割 |
+| --- | --- | --- | --- |
+| `app/` | [アプリ](aws/app) | [アプリ](azure/app) | Web、API、任意の Worker と DB 移行 |
+| `auth/` | [認証サーバー](aws/auth) | [認証サーバー](azure/auth) | 複数のアプリで共有する Felix Auth とその DB 移行 |
+| `modules/` | [共通部品](aws/modules) | [共通部品](azure/modules) | ネットワーク、DB、コンテナなどのリソース定義 |
+
+`app/` と `auth/` の各 `foundation/` で基盤を作る。通常のリリースでは GitHub Actions が以下を自動で行う。
+
+1. 新しいバックエンドのイメージをレジストリに登録し、ダイジェストを確認する。
+2. `stage = "migration"` で `terraform apply` を実行し、`migration.tf` のタスクやジョブにそのイメージを指定する。
+3. 移行用の権限でタスクやジョブを起動して、完了を待つ。失敗したらここで止める。
+4. 成功した場合だけ `stage = "apps"` で `terraform apply` を実行し、同じダイジェストでサービスを更新する。
+
+移行とサービスはそれぞれ `migration.tfstate` と `apps.tfstate` を使う。同じ state で `stage` を切り替えると、もう一方のリソースが削除対象になる。移行中も旧版は稼働するため、DB の変更は旧版と互換性を保つ。
+
+## 既存のアプリで参照先を更新する場合
+
+呼び出し元のモジュール名、バックエンド、state キーは維持し、ワークフローと Terraform の参照コミットを揃える。`<cloud>` は `aws` または `azure` に置き換える。
+
+| 呼び出し元 | 新しいモジュールのパス | 入力の変更 |
+| --- | --- | --- |
+| 基盤 | `infra/<cloud>/app/foundation` | なし |
+| DB 移行 | `infra/<cloud>/app` | `stage = "migration"` と `command` を指定。AWS の `workload` は削除 |
+| サービス | `infra/<cloud>/app` | `stage = "apps"` を指定 |
+
+`terraform init` を再実行し、各 `terraform plan` で `moved` による移動を確認する。意図しない削除や再作成がある場合は適用しない。
 
 ## Felix Auth をデプロイする
 
@@ -10,8 +37,8 @@
 
 | 配備先 | 初回構築 | DB 移行 | 認証サーバー |
 | --- | --- | --- | --- |
-| AWS | [VPC、ALB、ECR、RDS for PostgreSQL 17](aws/auth/main.tf) | [ECS タスク](aws/auth/migration/main.tf) | [ECS on Fargate](aws/auth/apps/main.tf) |
-| Azure | [VNet、ACR、Azure Database for PostgreSQL 17](azure/auth/main.tf) | [Container Apps Job](azure/auth/migration/main.tf) | [Container Apps](azure/auth/apps/main.tf) |
+| AWS | [VPC、ALB、ECR、RDS for PostgreSQL 17](aws/auth/foundation/main.tf) | [ECS タスク](aws/auth/migration.tf) | [ECS on Fargate](aws/auth/api.tf) |
+| Azure | [VNet、ACR、Azure Database for PostgreSQL 17](azure/auth/foundation/main.tf) | [Container Apps Job](azure/auth/migration.tf) | [Container Apps](azure/auth/api.tf) |
 
 API、管理画面、ログイン画面は1つのイメージで起動する。Worker、成果物ストレージ、別の Web コンテナは作らない。既存アプリの基盤や state は流用しない。この手順では空の DB を作成する。既存ユーザーの移行や接続アプリの切り替えは含まない。
 
@@ -49,7 +76,7 @@ settings = {
 ```
 
 ```sh
-cd infra/aws/auth
+cd infra/aws/auth/foundation
 terraform init -reconfigure -lockfile=readonly \
   -backend-config=bucket=example-foundation-state \
   -backend-config=region=ap-northeast-1 \
@@ -75,7 +102,7 @@ settings = {
 ```
 
 ```sh
-cd infra/azure/auth
+cd infra/azure/auth/foundation
 terraform init -reconfigure -lockfile=readonly \
   -backend-config=storage_account_name=examplefoundationstate \
   -backend-config=container_name=foundation \

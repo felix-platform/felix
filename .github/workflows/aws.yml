@@ -52,7 +52,7 @@ jobs:
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          sparse-checkout: infra/aws/scripts
+          sparse-checkout: .github/scripts/aws
           path: felix
           persist-credentials: false
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd
@@ -66,12 +66,12 @@ jobs:
           allowed-account-ids: ${{ fromJSON(vars.AWS_DEPLOYMENT).account }}
           role-session-name: felix-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Check deployment target
-        run: bash ../felix/infra/aws/scripts/check-target.sh
+        run: bash ../felix/.github/scripts/aws/check-target.sh
       - name: Build and verify backend and web images
         id: images
-        run: bash ../felix/infra/aws/scripts/images.sh
+        run: bash ../felix/.github/scripts/aws/images.sh
       - name: Migrate and roll out
         env:
           TF_VAR_backend_digest: ${{ steps.images.outputs.backend }}
           TF_VAR_web_digest: ${{ steps.images.outputs.web }}
-        run: bash ../felix/infra/aws/scripts/release.sh
+        run: bash ../felix/.github/scripts/aws/release.sh

@@ -74,7 +74,7 @@ jobs:
           tenant-id: ${{ env.ARM_TENANT_ID }}
           subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
       - name: Check deployment target
-        run: bash "infra/$CLOUD/scripts/check-target.sh"
+        run: bash ".github/scripts/$CLOUD/check-target.sh"
       - name: Copy the exact image to the deployment registry
         id: image
         env:
@@ -87,7 +87,7 @@ jobs:
       - name: Migrate PostgreSQL and deploy Felix Auth
         env:
           TF_VAR_backend_digest: ${{ steps.image.outputs.digest }}
-        run: bash "infra/$CLOUD/scripts/release.sh"
+        run: bash ".github/scripts/$CLOUD/release.sh"
       - name: Verify database health and the OpenID issuer
         run: |
           origin=$(jq -er .origin <<< "$TF_VAR_deployment")

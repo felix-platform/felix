@@ -55,7 +55,7 @@ jobs:
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          sparse-checkout: infra/azure/scripts
+          sparse-checkout: .github/scripts/azure
           path: felix
           persist-credentials: false
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd
@@ -68,12 +68,12 @@ jobs:
           tenant-id: ${{ env.ARM_TENANT_ID }}
           subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
       - name: Check deployment target
-        run: bash ../felix/infra/azure/scripts/check-target.sh
+        run: bash ../felix/.github/scripts/azure/check-target.sh
       - name: Build and verify backend and web images
         id: images
-        run: bash ../felix/infra/azure/scripts/images.sh
+        run: bash ../felix/.github/scripts/azure/images.sh
       - name: Migrate and roll out
         env:
           TF_VAR_backend_digest: ${{ steps.images.outputs.backend }}
           TF_VAR_web_digest: ${{ steps.images.outputs.web }}
-        run: bash ../felix/infra/azure/scripts/release.sh
+        run: bash ../felix/.github/scripts/azure/release.sh

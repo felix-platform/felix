@@ -12,10 +12,6 @@ output "task_secrets" {
   }
 }
 
-output "smtp_secrets" {
-  value = { for key in local.smtp : key => aws_secretsmanager_secret.app[key].name }
-}
-
-output "idp_secrets" {
-  value = { for key in local.idp : key => aws_secretsmanager_secret.app[key].name }
+output "manual_secrets" {
+  value = { for key in var.manual_secret_names : key => aws_secretsmanager_secret.app[key].name }
 }

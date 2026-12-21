@@ -3,48 +3,38 @@ terraform {
   backend "azurerm" {
     use_azuread_auth = true
   }
+
   required_providers {
     azurerm = {
       source  = "hashicorp/azurerm"
       version = "4.81.0"
     }
-    random = {
-      source  = "hashicorp/random"
-      version = "3.9.1"
-    }
   }
-}
-
-variable "settings" {
-  description = "Dedicated network and deployment target for one Felix Auth environment."
-  type = object({
-    name            = optional(string, "auth")
-    environment     = string
-    subscription_id = string
-    location        = optional(string, "japaneast")
-    vnet_cidr       = string
-  })
 }
 
 provider "azurerm" {
   features {}
-  subscription_id = var.settings.subscription_id
+  resource_provider_registrations = "none"
 }
 
-module "auth" {
-  source = "../"
-
-  felix_auth  = true
-  name        = var.settings.name
-  environment = var.settings.environment
-  location    = var.settings.location
-  vnet_cidr   = var.settings.vnet_cidr
+variable "deployment" {
+  type = any
+  validation {
+    condition     = try(var.deployment.felix_auth == true && var.deployment.worker_enabled == false, false)
+    error_message = "Use the deployment output of a dedicated Felix Auth foundation."
+  }
 }
 
-output "deployment" {
-  value = module.auth.deployment
+variable "backend_digest" {
+  type = string
 }
 
-output "vault_name" {
-  value = module.auth.vault_name
+variable "stage" {
+  description = "Use a separate Terraform state for each release stage."
+  type        = string
+  nullable    = false
+  validation {
+    condition     = contains(["migration", "apps"], var.stage)
+    error_message = "Choose migration or apps."
+  }
 }

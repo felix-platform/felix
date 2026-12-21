@@ -1,17 +1,15 @@
 variable "deployment" {
   description = "Non-secret deployment output from the Felix AWS foundation."
   type = object({
-    felix_auth       = optional(bool, false)
-    felix_idp_issuer = optional(string)
-    name             = string
-    environment      = string
-    region           = string
-    registry         = string
-    origin           = string
-    cluster          = string
-    subnets          = list(string)
-    target_group     = string
-    worker_enabled   = bool
+    name           = string
+    environment    = string
+    region         = string
+    registry       = string
+    origin         = string
+    cluster        = string
+    subnets        = list(string)
+    target_group   = string
+    worker_enabled = bool
     tasks = map(object({
       execution_role = string
       security_group = string
@@ -27,10 +25,17 @@ variable "deployment" {
   })
 }
 
-variable "felix_idp_client_id" {
-  description = "Public client ID issued manually in this environment's Felix Auth console."
-  type        = string
-  default     = null
+variable "api_environment" {
+  type = map(string)
+}
+
+variable "worker_command" {
+  type    = list(string)
+  default = null
+  validation {
+    condition     = !var.deployment.worker_enabled || try(length(var.worker_command) > 0, false)
+    error_message = "Supply a command for the enabled worker."
+  }
 }
 
 variable "backend_digest" {

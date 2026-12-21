@@ -23,13 +23,13 @@ resource "random_id" "session" {
 }
 
 resource "random_id" "admin" {
-  count       = var.felix_auth ? 1 : 0
+  count       = var.admin_secret_name != null ? 1 : 0
   byte_length = 32
 }
 
 resource "azurerm_key_vault_secret" "admin" {
-  count        = var.felix_auth ? 1 : 0
-  name         = "admin-password"
+  count        = var.admin_secret_name != null ? 1 : 0
+  name         = var.admin_secret_name
   key_vault_id = azurerm_key_vault.secrets["app"].id
   value        = random_id.admin[0].hex
   depends_on   = [azurerm_role_assignment.provisioner]

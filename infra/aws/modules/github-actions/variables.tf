@@ -1,6 +1,9 @@
-variable "felix_auth" {
-  type    = bool
-  default = false
+variable "github_environment" {
+  type = string
+}
+
+variable "read_staging_images" {
+  type = bool
 }
 
 variable "name" {

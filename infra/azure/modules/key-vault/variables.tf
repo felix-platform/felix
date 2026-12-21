@@ -1,6 +1,6 @@
-variable "felix_auth" {
-  type    = bool
-  default = false
+variable "admin_secret_name" {
+  type    = string
+  default = null
 }
 
 variable "resource_group" {

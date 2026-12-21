@@ -4,61 +4,38 @@ terraform {
     encrypt      = true
     use_lockfile = true
   }
+
   required_providers {
     aws = {
       source  = "hashicorp/aws"
       version = "6.73.0"
     }
-    random = {
-      source  = "hashicorp/random"
-      version = "3.9.1"
-    }
   }
 }
 
-variable "settings" {
-  description = "Dedicated network, DNS and deployment target for one Felix Auth environment."
-  type = object({
-    name           = optional(string, "auth")
-    environment    = string
-    account_id     = string
-    region         = optional(string, "ap-northeast-1")
-    vpc_cidr       = string
-    hostname       = string
-    hosted_zone_id = string
-    github = optional(object({
-      repository         = string
-      release_bucket     = string
-      staging_account_id = optional(string)
-    }))
-  })
+variable "deployment" {
+  type = any
+  validation {
+    condition     = try(var.deployment.felix_auth == true && var.deployment.worker_enabled == false, false)
+    error_message = "Use the deployment output of a dedicated Felix Auth foundation."
+  }
+}
+
+variable "backend_digest" {
+  type = string
 }
 
 provider "aws" {
-  region              = var.settings.region
-  allowed_account_ids = [var.settings.account_id]
+  region              = var.deployment.region
+  allowed_account_ids = [var.deployment.account]
 }
 
-module "auth" {
-  source = "../"
-
-  felix_auth     = true
-  name           = var.settings.name
-  environment    = var.settings.environment
-  vpc_cidr       = var.settings.vpc_cidr
-  hostname       = var.settings.hostname
-  hosted_zone_id = var.settings.hosted_zone_id
-  github         = var.settings.github
-}
-
-output "deployment" {
-  value = module.auth.deployment
-}
-
-output "deploy_role_arn" {
-  value = module.auth.deploy_role_arn
-}
-
-output "smtp_secrets" {
-  value = module.auth.smtp_secrets
+variable "stage" {
+  description = "Use a separate Terraform state for each release stage."
+  type        = string
+  nullable    = false
+  validation {
+    condition     = contains(["migration", "apps"], var.stage)
+    error_message = "Choose migration or apps."
+  }
 }

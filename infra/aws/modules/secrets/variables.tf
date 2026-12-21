@@ -1,16 +1,14 @@
-variable "public_client" {
-  type    = bool
-  default = false
+variable "manual_secret_names" {
+  type = set(string)
 }
 
-variable "felix_auth" {
-  type    = bool
-  default = false
+variable "session_secret_name" {
+  type = string
 }
 
-variable "production" {
-  type    = bool
-  default = false
+variable "admin_secret_name" {
+  type    = string
+  default = null
 }
 
 variable "name" {
