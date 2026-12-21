@@ -4,17 +4,17 @@ variable "github" {
     environment         = string
     read_staging_images = optional(bool, false)
     repository          = string
-    release_bucket      = string
+    release_bucket      = optional(string)
     staging_account_id  = optional(string)
   })
   default = null
   validation {
     condition = var.github == null ? true : (
       can(regex("^[a-zA-Z0-9-]+(@[0-9]+)?/[a-zA-Z0-9_.-]+(@[0-9]+)?$", var.github.repository)) &&
-      can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.github.release_bucket)) &&
+      (var.github.release_bucket == null || can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.github.release_bucket))) &&
       (var.github.staging_account_id == null || can(regex("^[0-9]{12}$", var.github.staging_account_id)))
     )
-    error_message = "Specify the GitHub OIDC repository, a release state bucket and optionally a 12-digit staging account."
+    error_message = "Check the OIDC repository and any Auth release bucket or staging account."
   }
 }
 

@@ -6,7 +6,7 @@
 
 ## Felix Auth で公開クライアントを使う場合
 
-基盤の `felix_idp_issuer` に、同じ環境の認証サーバーの HTTPS オリジンを設定する。基盤作成後に[管理画面でアプリを登録](../README.md#公開クライアントを手動で登録する)し、GitHub Environment（`staging` と `production`）の Variables に公開 ID を `FELIX_IDP_CLIENT_ID` として保存する。GitHub Actions はこの値を `TF_VAR_felix_idp_client_id` でアプリの Terraform へ渡す。アプリ側のリリース用ルートで `variable "felix_idp_client_id" { type = string }` を定義し、アプリモジュールに `felix_idp_client_id = var.felix_idp_client_id` を渡す。
+基盤の `felix_idp_issuer` に、同じ環境の認証サーバーの HTTPS オリジンを設定する。基盤作成後に[管理画面でアプリを登録](../README.md#公開クライアントを手動で登録する)し、GitHub Environment（`staging` と `production`）の Variables に公開 ID を `FELIX_IDP_CLIENT_ID` として保存する。アプリ配備時に同じ値を Web のビルドと API の実行環境に渡す。初期構築用の Terraform にも同じ公開 ID を指定する。
 
 Web の Dockerfile はビルド用ステージで `ARG VITE_FELIX_IDP_CLIENT_ID` と `ARG VITE_FELIX_IDP_ISSUER` を定義する。[イメージ作成処理](../../.github/scripts/azure/images.sh) が環境ごとの公開 ID と発行元だけを渡す。API は実行時に `FELIX_IDP_ISSUER`、`FELIX_IDP_CLIENT_ID`、`APP_ORIGIN` を受け取る。公開 ID や発行元を変更したら Web を再ビルドし、API と一緒に配備する。
 
@@ -30,10 +30,10 @@ Web の Dockerfile はビルド用ステージで `ARG VITE_FELIX_IDP_CLIENT_ID`
 | モジュール | 適用時期 | 管理対象 |
 | --- | --- | --- |
 | [app/foundation](app/foundation) | 初回と基盤変更時 | 上記の共通リソースと6モジュール |
-| [app/migration.tf](app/migration.tf) | リリースごと | 登録済みバックエンドイメージを使う手動起動の Container Apps Job |
-| [app/api.tf](app/api.tf) | 移行成功後 | 同じネットワークを共有する Web・API の2コンテナと、非公開の DBOS Worker |
+| [app/migration.tf](app/migration.tf) | 初回とジョブ設定変更時 | 手動起動の Container Apps Job |
+| [app/api.tf](app/api.tf)・[app/worker.tf](app/worker.tf) | 初回とサービス設定変更時 | 同じネットワークを共有する Web・API と、非公開の DBOS Worker |
 
-基盤とアプリの state は分ける。呼び出し元の `infra/azure/apps/` から [app](app) に基盤の `deployment`、ACR の `backend_digest` と `web_digest`、移行用の `command` と `release_id` を渡す。1回の `terraform apply` で Job を更新・起動し、その実行 ID の成功を待ってからサービスを更新する。
+[初期構築](../README.md#初回にアプリの実行環境を用意する) 後のバージョン更新は [Azure CLI](../../.github/scripts/azure/deploy.sh) で行う。既存の移行コマンドとシークレット参照を維持するため、[ジョブのテンプレート全体](https://learn.microsoft.com/en-us/azure/container-apps/jobs#start-a-job-execution)を取得し、実行時のイメージだけを上書きする。Job 自体は変更しない。成功後、Web と API のコンテナ一覧を [1回の PATCH](https://learn.microsoft.com/en-us/rest/api/resource-manager/containerapps/container-apps/update?view=rest-resource-manager-containerapps-2025-07-01) で更新する。Worker は別の Container App として更新する。
 
 ```hcl
 module "azure" {
@@ -55,6 +55,17 @@ output "deployment" {
 DB は[専用サブネット](https://learn.microsoft.com/azure/postgresql/network/concepts-networking-private)に置き、パブリック接続を無効にする。接続先には Flexible Server の FQDN を使い、TLS でホスト名と証明書を検証する。ストレージは 32 GiB から自動拡張する。[自動バックアップからの復元](https://learn.microsoft.com/azure/postgresql/backup-restore/concepts-backup-restore)は新しいサーバーを作るため、切り替え前に実行用・移行用の両方の接続先を確認する。
 
 Worker は既定で有効。Worker を使わないアプリでは、初回構築時に基盤の `module "azure"` で `worker_enabled = false` を指定する。Worker 専用のマネージド ID、ACR と Key Vault の権限、Azure Files 用のストレージは作成されない。アプリ側は `deployment.worker_enabled` を参照する。既存のファイル共有には削除保護があるため、この設定は稼働中の Worker の一時停止には使わない。
+
+### 初回の DB 移行
+
+初期構築時だけ、`DEPLOYMENT` に基盤の JSON を指定する。対象のサブスクリプションと初回の Job に設定したイメージを確認し、Felix のルートで実行する。
+
+```sh
+export SUBSCRIPTION=$(jq -er .subscription <<< "$DEPLOYMENT")
+export GROUP=$(jq -er .group <<< "$DEPLOYMENT")
+export JOB="$(jq -er .name <<< "$DEPLOYMENT")-migrate"
+bash infra/azure/modules/container-app-job/migrate.sh
+```
 
 ## GitHub Actions から公開する
 
@@ -81,10 +92,10 @@ jobs:
       target: ${{ (github.ref == 'refs/heads/release' || github.base_ref == 'release') && 'production' || 'staging' }}
 ```
 
-- 呼び出し元に `web` と `backend` ターゲットのあるルートの `Dockerfile`、`infra/azure/apps` の Terraform 設定とロックファイルを用意する。`module.apps.origin` を `origin` として出力する。
-- GitHub Environments のデプロイ元を `staging` は `main`、`production` は `release` ブランチだけに限定する。環境ごとに Azure OIDC を設定し、変数 `AZURE_CLIENT_ID`、`AZURE_TENANT_ID`、`AZURE_SUBSCRIPTION_ID`、`TF_STATE_STORAGE`、`AZURE_DEPLOYMENT`（基盤の `deployment` 出力の JSON）を用意する。各環境の公開用 ID に自環境の ACR への `AcrPush` を付与する。
-- 共通ワークフローは [GitHub.com の job コンテキスト](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context) を使い、ワークフローと同じコミットの[スクリプト](../../.github/scripts/azure)を取得する。ビルドと Terraform は呼び出し元の作業ディレクトリで実行する。
-- [公開処理](../../.github/scripts/release.sh) は `felix-release-<環境名>` コンテナ内の `<アプリ名>/<環境名>/apps.tfstate` を使う。移行実行用の `terraform_data` の置換を除き、削除を含む計画では停止する。更新後、指定イメージでリビジョンが稼働していることを確認する。
+- 呼び出し元に `web` と `backend` ターゲットのあるルートの `Dockerfile` を用意する。
+- GitHub Environments のデプロイ元を `staging` は `main`、`production` は `release` ブランチだけに限定する。環境ごとに Azure OIDC を設定し、変数 `AZURE_CLIENT_ID`、`AZURE_TENANT_ID`、`AZURE_SUBSCRIPTION_ID`、`AZURE_DEPLOYMENT`（基盤の `deployment` 出力の JSON）を用意する。各環境の公開用 ID に自環境の ACR への `AcrPush` を付与する。
+- 共通ワークフローは [GitHub.com の job コンテキスト](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context) を使い、ワークフローと同じコミットの[スクリプト](../../.github/scripts/azure)を取得する。ビルドは呼び出し元の作業ディレクトリで実行する。
+- 公開用 ID に対し対象のレジストリと Container Apps 環境の読み取り、Job の読み取り・起動・実行状況の取得、対象アプリの読み取り・更新とリビジョンの読み取りを許可する。Terraform の state へのアクセスは不要。
 
 ## イメージと権限の契約
 

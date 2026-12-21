@@ -13,7 +13,7 @@ Felix は PostgreSQL と TypeScript を使う業務アプリ向けの SDK です
 | [Azure](infra/azure) | Azure Container Apps | Azure Database for PostgreSQL Flexible Server | [azure.yml](.github/workflows/azure.yml) |
 | [AWS](infra/aws) | Amazon ECS on Fargate | Amazon RDS for PostgreSQL | [aws.yml](.github/workflows/aws.yml) |
 
-呼び出し側の [ファイル差分](infra#デプロイの振り分け) で、[アプリの配備](.github/workflows/app.yml) と [基盤の配備](.github/workflows/infra.yml) を分けます。`main` への push はステージング、`release` は本番が対象です。アプリと基盤の変更を含む PR は分けてください。どちらの配備も `terraform apply` は1回です。
+呼び出し側の [ファイル差分](infra#デプロイの振り分け) で、[アプリの配備](.github/workflows/app.yml) と [基盤の配備](.github/workflows/infra.yml) を分けます。`main` への push はステージング、`release` は本番が対象です。アプリの変更と基盤の変更は別の PR にしてください。[アプリの配備](infra#アプリを配備する) はクラウド CLI で DB 移行とイメージ更新を行います。Terraform は基盤の配備で1回だけ適用します。
 
 ### Felix Auth の配備
 

@@ -5,7 +5,9 @@ az containerapp job execution list --subscription "$SUBSCRIPTION" -g "$GROUP" -n
   jq -e 'type == "array" and all(.[]; .properties.status != "Running" and .properties.status != "Processing")' >/dev/null ||
   { echo "Check the current migration before retrying" >&2; exit 1; }
 
-execution=$(az containerapp job start --subscription "$SUBSCRIPTION" -g "$GROUP" -n "$JOB" --query name -o tsv)
+args=(--subscription "$SUBSCRIPTION" -g "$GROUP" -n "$JOB")
+if [[ -n "${JOB_TEMPLATE:-}" ]]; then args+=(--yaml "$JOB_TEMPLATE"); fi
+execution=$(az containerapp job start "${args[@]}" --query name -o tsv)
 [[ -n "$execution" ]] ||
   { echo "No migration execution ID returned" >&2; exit 1; }
 echo "Waiting for migration $execution"

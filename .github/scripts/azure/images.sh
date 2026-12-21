@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-: "${TF_VAR_deployment:?Set AZURE_DEPLOYMENT for this environment}"
-registry=$(jq -er .registry <<< "$TF_VAR_deployment")
-issuer=$(jq -r '.felix_idp_issuer // empty' <<< "$TF_VAR_deployment")
+: "${DEPLOYMENT:?Set AZURE_DEPLOYMENT for this environment}"
+registry=$(jq -er .registry <<< "$DEPLOYMENT")
+issuer=$(jq -r '.felix_idp_issuer // empty' <<< "$DEPLOYMENT")
 tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 [[ "$TARGET" == staging || "$TARGET" == production ]]
 
@@ -12,7 +12,7 @@ az acr login --name "${registry%%.*}"
 for image in backend web; do
   args=(--target "$image")
   if [[ "$image" == web && -n "$issuer" ]]; then
-    args+=(--build-arg "VITE_FELIX_IDP_CLIENT_ID=${TF_VAR_felix_idp_client_id:?}"
+    args+=(--build-arg "VITE_FELIX_IDP_CLIENT_ID=${FELIX_IDP_CLIENT_ID:?}"
            --build-arg "VITE_FELIX_IDP_ISSUER=$issuer")
   fi
   docker build --platform linux/amd64 --provenance=false "${args[@]}" -t "$registry/$image:$tag" .

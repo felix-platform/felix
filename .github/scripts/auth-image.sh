@@ -2,12 +2,12 @@
 set -euo pipefail
 
 # Accept only an immutable Felix Auth release. Never build a caller's Dockerfile.
-: "${TF_VAR_deployment:?Missing Felix Auth deployment}"
+: "${DEPLOYMENT:?Missing Felix Auth deployment}"
 [[ "$CLOUD" == aws || "$CLOUD" == azure ]] || exit 1
 [[ "$AUTH_IMAGE" =~ ^ghcr\.io/felix-platform/felix-auth@sha256:[0-9a-f]{64}$ ]] ||
   { echo "Specify felix-auth from GHCR by digest" >&2; exit 1; }
 expected=${AUTH_IMAGE#*@}
-registry=$(jq -er 'select(.felix_auth == true and .worker_enabled == false) | .registry' <<< "$TF_VAR_deployment")
+registry=$(jq -er 'select(.felix_auth == true and .worker_enabled == false) | .registry' <<< "$DEPLOYMENT")
 tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
 case "$TARGET" in
@@ -16,7 +16,7 @@ case "$TARGET" in
     [[ "$STAGING_BACKEND" == "$expected" ]] ||
       { echo "The requested digest did not pass staging" >&2; exit 1; }
     if [[ "$CLOUD" == aws ]]; then
-      account=${STAGING_AWS_ACCOUNT_ID:-$(jq -er .account <<< "$TF_VAR_deployment")}
+      account=${STAGING_AWS_ACCOUNT_ID:-$(jq -er .account <<< "$DEPLOYMENT")}
       [[ "$account" =~ ^[0-9]{12}$ ]] || exit 1
       source_image="$account.dkr.ecr.$AWS_REGION.amazonaws.com/$APP_NAME-staging/backend@$expected"
     else

@@ -26,3 +26,10 @@ variable "deployment" {
 variable "backend_digest" {
   type = string
 }
+
+variable "provision_services" {
+  description = "Set false only while preparing the migration task or job for an empty environment."
+  type        = bool
+  nullable    = false
+  default     = true
+}

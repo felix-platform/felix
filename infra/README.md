@@ -19,13 +19,13 @@
 | アプリとインフラの両方 | エラー。どちらの配備も始めない |
 | Markdown、`docs/`、対象外のクラウドや環境、その他の対象外ファイルだけ | 配備しない |
 
-`<cloud>` は `aws` または `azure`、`<target>` は `staging` または `production`。たとえば Azure の `main` では `infra/azure/staging/` が対象で、`infra/azure/production/` と `infra/aws/` は対象外になる。`infra/<cloud>/apps/` のリリース設定や配備スクリプトだけを変更した場合は、次のアプリ配備から反映する。これらの設定や対象外環境のインフラとアプリの変更を混在させた場合もエラーにする。
+`<cloud>` は `aws` または `azure`、`<target>` は `staging` または `production`。たとえば Azure の `main` では `infra/azure/staging/` が対象で、`infra/azure/production/` と `infra/aws/` は対象外になる。配備用スクリプトや初期構築用の `infra/<cloud>/apps/` だけを変更しても自動配備しない。これらの設定や対象外環境のインフラとアプリの変更を混在させた場合もエラーにする。
 
 PR では分岐点からの差分だけを検査する。混在した PR のマージを禁止するには、呼び出し元のルールセットで `scope` を必須チェックにする。push では直前の SHA と比較して再判定する。比較元のないブランチ作成時には自動配備しない。作成後の変更を PR で反映する。
 
 ### 基盤を配備する
 
-基盤の Terraform ルートは呼び出し元の `infra/<cloud>/<target>/`。環境ごとに `.terraform.lock.hcl` をコミットし、`module` から `infra/<cloud>/app/foundation` を参照する。出力名は `deployment` とする。実行前に state の保存先と GitHub OIDC の接続先を用意し、アプリの公開用 ID から基盤の state を読み書きできないようにする。
+[基盤フロー](../.github/workflows/infra.yml) は、保存した計画に `terraform apply` を1回実行する。Terraform ルートは呼び出し元の `infra/<cloud>/<target>/`。環境ごとに `.terraform.lock.hcl` をコミットし、`module` から `infra/<cloud>/app/foundation` を参照する。出力名は `deployment` とする。実行前に state の保存先と GitHub OIDC の接続先を用意し、アプリの公開用 ID から基盤の state を読み書きできないようにする。
 
 | GitHub Environment | 事前に用意する Variables | 基盤 state |
 | --- | --- | --- |
@@ -38,19 +38,24 @@ PR では分岐点からの差分だけを検査する。混在した PR のマ�
 
 ### アプリを配備する
 
-1. GitHub Actions が新しいイメージを ECR または ACR に登録し、ダイジェストを確認する。
-2. [リリース用スクリプト](../.github/scripts/release.sh) が `apps.tfstate` を使って計画を確認し、`terraform apply` を1回実行する。
-3. その中で `migration.tf` が新しいバックエンドイメージを使うタスクまたはジョブを定義する。`terraform_data.run_migration` がランナー上で CLI を実行し、AWS は対象の ECS タスクが終了コード 0 で完了するまで、Azure は対象の Job 実行が `Succeeded` になるまで待つ。
-4. `module.apps` は `module.migration` に依存し、成功後に同じダイジェストでサービスを更新する。移行中も旧版が稼働するため、DB の変更は旧版と互換性を保つ。
+[アプリフロー](../.github/workflows/app.yml) は既存のジョブとサービスに対して実行する。Terraform のインストール、state へのアクセス、基盤変更の権限は不要。
 
-リトライでは GitHub Actions の実行 ID と試行番号から新しい `release_id` を作る。同じイメージでも移行が再実行されるので、コマンドは再実行可能にする。失敗時にアプリの切り替えは止まるが、実行済みの SQL は自動では戻らない。手元で適用する場合も Bash、jq、対象クラウドの認証済み CLI が必要。
+1. クラウドのアカウント、環境、レジストリを照合し、バックエンドと Web のイメージを ECR または ACR に push する。配備には検証済みのダイジェストを使う。
+2. [AWS](../.github/scripts/aws/deploy.sh) は移行用の ECS タスク定義を登録してその ARN で起動する。[Azure](../.github/scripts/azure/deploy.sh) は既存の Job テンプレートを取得し、今回の実行だけイメージを差し替える。
+3. AWS は対象タスクの終了コード 0、Azure は対象の実行 ID の `Succeeded` を待つ。失敗やタイムアウト、移行中の別リビジョンへの切り替えを検出した場合は、サービスを更新しない。
+4. 移行と同じバックエンドイメージを使い、API と Web を同時に更新する。Worker が有効なら別サービスも更新する。稼働中のリビジョンと HTTP 200 を確認する。確認先は公開クライアントが `/auth/health`、従来の OIDC が `/auth/me`。
 
-## 既存のアプリで参照先を更新する場合
+再試行すると DB 移行も再実行する。旧版と互換性があり、繰り返し実行できる移行を用意する。失敗時に実行済みの SQL は戻らない。サービス更新中に失敗した場合は API と Worker の両方の稼働状況を確認する。
 
-基盤、サービス、共通ワークフローの参照コミットを揃える。移行とサービスに使っていた2つのルートは `infra/<cloud>/apps/` にまとめる。呼び出し側の `module "apps"` に移行コマンドと `release_id` を渡す。AWS の `workload` や段階を指定する `stage` は不要。
+### 初回にアプリの実行環境を用意する
+
+新しい環境では基盤を作成し、初回用イメージを登録する。サービスと移行ジョブの作成はインフラ管理者が専用の Terraform ルート `infra/<cloud>/apps/` で行う。環境ごとに state を分け、アプリの公開ロールには渡さない。通常のアプリ配備と基盤の自動配備はこのルートを実行しない。
 
 ```hcl
-variable "release_id" { type = string }
+variable "provision_services" {
+  type    = bool
+  default = true
+}
 
 module "apps" {
   source = "git::https://github.com/felix-platform/felix.git//infra/azure/app?ref=<commit>"
@@ -59,18 +64,28 @@ module "apps" {
   backend_digest      = var.backend_digest
   web_digest          = var.web_digest
   felix_idp_client_id = var.felix_idp_client_id
-  release_id          = var.release_id
   command             = ["npm", "run", "deploy:db"]
+  provision_services  = var.provision_services
 }
-
-output "origin" { value = module.apps.origin }
 ```
 
-`command` は既存のアプリのコマンドに置き換える。AWS では `source` の `azure` を `aws` に変更し、`output "services" { value = module.apps.services }` も残す。
+`deployment` は基盤の出力、`command` はバックエンドイメージ内で動くアプリ固有のコマンド。AWS では `source` の `azure` を `aws` に変更し、ルートに `output "task_templates" { value = module.apps.task_templates }` も追加する。
+
+1. 空の DB ではまず `provision_services = false` で移行用タスク定義またはジョブだけを作成する。既にサービスのある環境で false に戻すと削除が計画されるため使用しない。
+2. [AWS の初回移行](aws/README.md#初回の-db-移行) または [Azure の初回移行](azure/README.md#初回の-db-移行) を実行する。
+3. 成功を確認してから同じダイジェストで `provision_services = true` とし、サービスを作成する。以降、バージョンの切り替えはアプリフローに任せる。
+
+## 既存のアプリで参照先を更新する場合
+
+既存のサービス、移行タスクまたはジョブがあれば再作成は不要。旧ワークフローを停止し、[AWS](aws/README.md) または [Azure](azure/README.md) の呼び出し例に合わせて参照先を更新する。`AWS_DEPLOYMENT` または `AZURE_DEPLOYMENT` と公開クライアントの設定は引き続き使う。アプリフローへの切り替えだけなら state の移動も不要。古い配備ルートを再適用すると過去のイメージに戻る可能性がある。
+
+- 基盤は `infra/<cloud>/app/foundation` に参照先を変更する。AWS のアプリ用ロールでは S3 の state 操作権限と ECS サービスの作成権限が外れる。Azure では旧リリース用のストレージ権限を別途見直す。
+- 初期構築用の Terraform も更新する場合は、従来のサービス用ルートと `module "apps"` を維持したまま上の `app` モジュールを使い、`provision_services` は true とする。旧移行用 state がある場合だけ次の手順で引き継ぐ。
+- Terraform は [ECS のサービスが参照するタスク定義](aws/app/api.tf) と [Azure の Web・API](azure/app/api.tf)・[Worker](azure/app/worker.tf) のイメージ変更を無視する。実行コマンドや権限の変更はインフラ側で管理する。
 
 ### 既存の移行タスクやジョブを引き継ぐ
 
-旧 `migration.tfstate` がある場合だけ、リリースを止めて、環境ごとに最初の配備前に一度移動する。新規構築と [既存 Azure 専用の更新経路](azure/auth/existing) では不要。基盤の state には移動しない。
+旧 `migration.tfstate` と `apps.tfstate` を統合する場合は、リリースを止めて環境ごとに一度移動する。新規構築と [既存 Azure 専用の更新経路](azure/auth/existing) では不要。基盤の state には移動しない。
 
 1. 旧版の移行用とサービス用のルートで、それぞれのリモートバックエンドを初期化する。`terraform state pull` で両方のバックアップを非公開の作業場所に保存する。`terraform state list` でアドレスと対象環境を確認する。
 2. [Terraform の state 移動手順](https://developer.hashicorp.com/terraform/language/state/refactor) に沿ってローカルコピーを移し替える。下表の `<resource>` を使い、移行元は `module.migration.<resource>`、移行先は通常アプリで `module.apps.module.migration.<resource>`、Auth で `module.migration.<resource>` とする。
@@ -89,13 +104,13 @@ terraform state mv -state=migration.tfstate -state-out=apps.tfstate \
 ```
 
 3. 移動後の両方の一覧とリソース ID を照合し、各コピーを対応する旧ルートから `terraform state push` で戻す。競合時は強制上書きしない。旧移行ルートの実行は終了する。
-4. 新しい参照先で `terraform init` と `terraform plan` を実行する。`moved` によるアドレス変更と移行実行用の `terraform_data` の追加を確認する。意図しない削除や再作成があれば適用しない。
+4. 新しい参照先で `terraform init` と `terraform plan` を実行する。アプリでは移行ジョブの実行やイメージの巻き戻しが含まれないことを確認する。独立した Auth の場合だけ、移行実行用の `terraform_data` が追加される。意図しない削除や再作成があれば適用しない。
 
 ## Felix Auth をデプロイする
 
 既に Azure Container Apps で Felix Auth を運用している場合は、[既存環境の更新手順](azure/auth/existing)を使う。以下は新しい環境を構築する場合の手順。
 
-複数の Felix アプリで使う認証サーバーを環境ごとに1つ作る。初回はこのリポジトリの Terraform で専用の基盤を作成する。リリースは非公開の運用リポジトリから [auth.yml](../.github/workflows/auth.yml) を呼ぶ。呼び出し元に Dockerfile や Terraform のコピーは不要。
+複数の Felix アプリで使う認証サーバーを環境ごとに1つ作る。初回はこのリポジトリの Terraform で専用の基盤を作成する。リリースは非公開の運用リポジトリから [auth.yml](../.github/workflows/auth.yml) を呼ぶ。新規構成の Auth は[専用のリリース処理](../.github/scripts/auth-release.sh)で DB 移行とサービス更新を1回の Terraform 適用にまとめる。旧版の移行ジョブとサービスを別の state で管理している場合は[統合手順](#既存の移行タスクやジョブを引き継ぐ)を先に確認する。呼び出し元に Dockerfile や Terraform のコピーは不要。
 
 | 配備先 | 初回構築 | DB 移行 | 認証サーバー |
 | --- | --- | --- | --- |

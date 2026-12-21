@@ -38,17 +38,12 @@ jobs:
       APP_NAME: ${{ inputs.application }}
       CLOUD: ${{ inputs.cloud }}
       TARGET: ${{ inputs.target }}
-      TF_IN_AUTOMATION: "true"
-      TF_INPUT: "false"
       AWS_PAGER: ""
       ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
       ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      ARM_USE_OIDC: "true"
-      TF_VAR_deployment: ${{ inputs.cloud == 'aws' && vars.AWS_DEPLOYMENT || vars.AZURE_DEPLOYMENT }}
-      TF_VAR_felix_idp_client_id: ${{ vars.FELIX_IDP_CLIENT_ID }}
-      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
-      TF_STATE_STORAGE: ${{ vars.TF_STATE_STORAGE }}
+      DEPLOYMENT: ${{ inputs.cloud == 'aws' && vars.AWS_DEPLOYMENT || vars.AZURE_DEPLOYMENT }}
+      FELIX_IDP_CLIENT_ID: ${{ vars.FELIX_IDP_CLIENT_ID }}
     steps:
       - name: Check out the application
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,13 +55,12 @@ jobs:
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            infra/aws/modules/ecs-task
+            infra/azure/modules/container-app-job
           path: felix
           persist-credentials: false
-      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd
-        with:
-          terraform_version: 1.14.6
-          terraform_wrapper: false
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
         if: inputs.cloud == 'aws'
         with:
@@ -87,6 +81,6 @@ jobs:
         run: bash "../felix/.github/scripts/$CLOUD/images.sh"
       - name: Migrate PostgreSQL and roll out the application
         env:
-          TF_VAR_backend_digest: ${{ steps.images.outputs.backend }}
-          TF_VAR_web_digest: ${{ steps.images.outputs.web }}
-        run: bash ../felix/.github/scripts/release.sh "$CLOUD"
+          BACKEND_DIGEST: ${{ steps.images.outputs.backend }}
+          WEB_DIGEST: ${{ steps.images.outputs.web }}
+        run: bash ../felix/.github/scripts/deploy.sh

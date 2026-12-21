@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=${1:?Missing release root}
-cluster=$(jq -er .cluster <<< "$TF_VAR_deployment")
-expected=$(terraform -chdir="$root" output -json services)
-mapfile -t services < <(jq -r 'keys[]' <<< "$expected")
+cluster=$(jq -er .cluster <<< "$DEPLOYMENT")
+expected=${EXPECTED_SERVICES:?Missing task definition ARNs}
+services=("$cluster-api")
+if jq -e '.worker_enabled' <<< "$DEPLOYMENT" >/dev/null; then
+  services+=("$cluster-worker")
+fi
 aws ecs wait services-stable --cluster "$cluster" --services "${services[@]}"
 aws ecs describe-services --cluster "$cluster" --services "${services[@]}" |
   jq -e --argjson expected "$expected" '

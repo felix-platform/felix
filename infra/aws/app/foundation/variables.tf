@@ -49,9 +49,7 @@ variable "felix_idp_issuer" {
 variable "github" {
   description = "Optional GitHub deployment role. Use the exact repository portion of the OIDC subject, including numeric IDs when immutable subjects are enabled."
   type = object({
-    repository         = string
-    release_bucket     = string
-    staging_account_id = optional(string)
+    repository = string
   })
   default = null
 }

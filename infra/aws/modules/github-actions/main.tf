@@ -4,13 +4,32 @@ data "aws_iam_openid_connect_provider" "github" {
 
 locals {
   prefix   = "${var.name}-${var.environment}"
-  state    = "arn:aws:s3:::${var.bucket}/release/${var.name}/${var.environment}"
+  state    = var.bucket == null ? null : "arn:aws:s3:::${var.bucket}/release/${var.name}/${var.environment}"
   ecs      = "arn:aws:ecs:${var.region}:${var.account}"
   cluster  = "${local.ecs}:cluster/${local.prefix}"
   service  = "${local.ecs}:service/${local.prefix}/${local.prefix}-*"
   family   = "${local.ecs}:task-definition/${local.prefix}-*:*"
   registry = "arn:aws:ecr:${var.region}:${var.account}:repository/${local.prefix}/*"
   staging  = "arn:aws:ecr:${var.region}:${var.staging_account}:repository/${var.name}-staging/*"
+
+  # Only the independent Auth release uses Terraform state.
+  auth_state_access = flatten([for bucket in var.bucket[*] : [
+    {
+      Effect   = "Allow"
+      Action   = ["s3:ListBucket", "s3:GetBucketLocation"]
+      Resource = "arn:aws:s3:::${bucket}"
+    },
+    {
+      Effect   = "Allow"
+      Action   = ["s3:GetObject", "s3:PutObject"]
+      Resource = "${local.state}/*"
+    },
+    {
+      Effect   = "Allow"
+      Action   = "s3:DeleteObject"
+      Resource = "${local.state}/*.tflock"
+    }
+  ]])
 }
 
 resource "aws_iam_role" "release" {
@@ -37,22 +56,7 @@ resource "aws_iam_role_policy" "release" {
   role = aws_iam_role.release.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      {
-        Effect   = "Allow"
-        Action   = ["s3:ListBucket", "s3:GetBucketLocation"]
-        Resource = "arn:aws:s3:::${var.bucket}"
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["s3:GetObject", "s3:PutObject"]
-        Resource = "${local.state}/*"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "s3:DeleteObject"
-        Resource = "${local.state}/*.tflock"
-      },
+    Statement = concat(local.auth_state_access, [
       {
         Effect   = "Allow"
         Action   = ["ecr:GetAuthorizationToken", "ecs:DescribeTaskDefinition"]
@@ -75,7 +79,7 @@ resource "aws_iam_role_policy" "release" {
       },
       {
         Effect   = "Allow"
-        Action   = ["ecs:CreateService", "ecs:DescribeServices", "ecs:UpdateService"]
+        Action   = var.bucket == null ? ["ecs:DescribeServices", "ecs:UpdateService"] : ["ecs:CreateService", "ecs:DescribeServices", "ecs:UpdateService"]
         Resource = local.service
       },
       {
@@ -106,6 +110,6 @@ resource "aws_iam_role_policy" "release" {
         Resource  = var.execution_roles
         Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
       }
-    ]
+    ])
   })
 }

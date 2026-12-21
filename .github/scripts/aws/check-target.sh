@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-: "${TF_VAR_deployment:?Set AWS_DEPLOYMENT for this environment}"
-if jq -e '.felix_idp_issuer != null' <<< "$TF_VAR_deployment" >/dev/null; then
-  jq -e '.felix_idp_issuer | test("^https://[a-z0-9.-]+(:[0-9]+)?$")' <<< "$TF_VAR_deployment" >/dev/null ||
+: "${DEPLOYMENT:?Set AWS_DEPLOYMENT for this environment}"
+if jq -e '.felix_idp_issuer != null' <<< "$DEPLOYMENT" >/dev/null; then
+  jq -e '.felix_idp_issuer | test("^https://[a-z0-9.-]+(:[0-9]+)?$")' <<< "$DEPLOYMENT" >/dev/null ||
     { echo "Set a valid HTTPS felix_idp_issuer in the deployment output" >&2; exit 1; }
-  [[ "${TF_VAR_felix_idp_client_id:-}" =~ ^[a-zA-Z0-9_-]{8,128}$ ]] ||
+  [[ "${FELIX_IDP_CLIENT_ID:-}" =~ ^[a-zA-Z0-9_-]{8,128}$ ]] ||
     { echo "Set FELIX_IDP_CLIENT_ID in the target GitHub Environment" >&2; exit 1; }
 fi
 [[ "$APP_NAME" =~ ^[a-z][a-z0-9]{1,9}$ ]]
 [[ "$TARGET" == staging || "$TARGET" == production ]]
-[[ "$TF_STATE_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]]
 account=$(aws sts get-caller-identity --query Account --output text)
 name="$APP_NAME-$TARGET"
 
@@ -31,7 +30,7 @@ jq -e --arg name "$name" --arg target "$TARGET" --arg acct "$account" --arg regi
   all(.tasks | to_entries[];
       .value.execution_role == ("arn:aws:iam::" + $acct + ":role/" + $name + "-" + .key + "-execution") and
       all(.value.secrets[]; startswith("arn:aws:secretsmanager:" + $region + ":" + $acct + ":secret:" + $name + "/")))
-' <<< "$TF_VAR_deployment" >/dev/null
+' <<< "$DEPLOYMENT" >/dev/null
 
 aws ecs describe-clusters --clusters "$name" |
   jq -e --arg name "$name" '(.clusters | length == 1) and .clusters[0].clusterName == $name and .clusters[0].status == "ACTIVE"' >/dev/null

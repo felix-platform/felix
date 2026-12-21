@@ -18,4 +18,15 @@ variable "deployment" {
 
 variable "backend_digest" {
   type = string
+  validation {
+    condition     = can(regex("^sha256:[0-9a-f]{64}$", var.backend_digest))
+    error_message = "Use an immutable image digest."
+  }
+}
+
+variable "provision_services" {
+  description = "Set false only while preparing the migration task or job for an empty environment."
+  type        = bool
+  nullable    = false
+  default     = true
 }

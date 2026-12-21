@@ -6,7 +6,7 @@ Felix アプリを Amazon ECS on Fargate と Amazon RDS for PostgreSQL に配置
 
 ## Felix Auth で公開クライアントを使う場合
 
-基盤の `felix_idp_issuer` に、同じ環境の認証サーバーの HTTPS オリジンを設定する。基盤作成後に[管理画面でアプリを登録](../README.md#公開クライアントを手動で登録する)し、GitHub Environment（`aws-staging` と `aws-production`）の Variables に公開 ID を `FELIX_IDP_CLIENT_ID` として保存する。GitHub Actions はこの値を `TF_VAR_felix_idp_client_id` でアプリの Terraform へ渡す。アプリ側のリリース用ルートで `variable "felix_idp_client_id" { type = string }` を定義し、アプリモジュールに `felix_idp_client_id = var.felix_idp_client_id` を渡す。
+基盤の `felix_idp_issuer` に、同じ環境の認証サーバーの HTTPS オリジンを設定する。基盤作成後に[管理画面でアプリを登録](../README.md#公開クライアントを手動で登録する)し、GitHub Environment（`aws-staging` と `aws-production`）の Variables に公開 ID を `FELIX_IDP_CLIENT_ID` として保存する。アプリ配備時に同じ値を Web のビルドと API の実行環境に渡す。初期構築用の Terraform にも同じ公開 ID を指定する。
 
 Web の Dockerfile はビルド用ステージで `ARG VITE_FELIX_IDP_CLIENT_ID` と `ARG VITE_FELIX_IDP_ISSUER` を定義する。[イメージ作成処理](../../.github/scripts/aws/images.sh) が環境ごとの公開 ID と発行元だけを渡す。API は実行時に `FELIX_IDP_ISSUER`、`FELIX_IDP_CLIENT_ID`、`APP_ORIGIN` を受け取る。公開 ID や発行元を変更したら Web を再ビルドし、API と一緒に配備する。
 
@@ -49,9 +49,26 @@ output "deployment" {
 
 ## リリースの流れ
 
-1. 顧客の環境ごとに基盤を適用する。`deployment` はリソース ID、ARN、URL などを含む公開処理用の出力。基盤 state には DB パスワードとセッション鍵が入るため、公開ジョブから読み取れない場所に保存する。
-2. アプリのリポジトリでは `infra/aws/apps/` の [app](app) モジュールに `deployment`、`backend_digest`、`web_digest`、`command`、`release_id` を渡す。`origin` と `services` を出力する。
-3. ECR への push 後、[DB 移行](app/migration.tf) と [サービス更新](app/api.tf) を1回の `terraform apply` で行う。新しいタスク定義の ARN を使って Fargate 上で1タスクを実行し、対象の ARN と終了コードを照合する。成功後にサービスを更新し、稼働数とリビジョンを確認する。
+1. [初期構築](../README.md#初回にアプリの実行環境を用意する) では `app` モジュールを使い、ECS の移行用タスク定義とサービスを用意する。既存環境へのリリースには Terraform の設定や state は不要。
+2. [デプロイスクリプト](../../.github/scripts/aws/deploy.sh) は ECR に登録したバックエンドイメージで移行用タスク定義を作り、指定した ARN のタスクが正常終了するまで待つ。
+3. 稼働中の API と Worker の設定を引き継ぎ、[新しいタスク定義を登録](https://docs.aws.amazon.com/cli/latest/reference/ecs/register-task-definition.html)して [サービスを更新](https://docs.aws.amazon.com/cli/latest/reference/ecs/update-service.html)する。安定後に稼働数とタスク定義の ARN を確認する。
+
+通常は移行用に `<name>-<environment>-migrate` の最新の有効な定義、サービス用には稼働中の定義を使う。インフラの変更で実行コマンドなどを変える場合は、`module.apps.task_templates` の出力を `AWS_DEPLOYMENT` の `task_templates` に追加すると、次のリリースで指定 ARN の定義を使える。登録したイメージはリリースごとに差し替わる。
+
+### 初回の DB 移行
+
+初期構築時だけ、`DEPLOYMENT` に基盤の JSON、`TASK_DEFINITION` に初期構築ルートの `terraform output -json task_templates | jq -er .migrate` の結果を指定する。対象の AWS アカウントとリージョンを確認し、Felix のルートで実行する。
+
+```sh
+export TASK_DEFINITION
+export AWS_REGION=$(jq -er .region <<< "$DEPLOYMENT")
+export CLUSTER=$(jq -er .cluster <<< "$DEPLOYMENT")
+export RELEASE_ID="bootstrap-$(date +%s)"
+export NETWORK=$(jq -ec '{awsvpcConfiguration:{subnets,securityGroups:[.tasks.migrate.security_group],assignPublicIp:"DISABLED"}}' <<< "$DEPLOYMENT")
+bash infra/aws/modules/ecs-task/migrate.sh
+```
+
+### 実行構成
 
 実行時は Web と API を[同じ Fargate タスク](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-task-networking.html)に配置する。ALB は Web の 8080 番に接続し、Felix Auth では `/auth/health`、従来の OIDC では `/auth/me` に HTTP 200 が返ることを確認する。Web は `/auth` と `/graphql` を同一タスク内の API へ転送する。API は1タスク、本番は2タスクで稼働する。Worker は別のサービスで1タスクを維持し、更新時に旧タスクを先に停止する。
 
@@ -87,8 +104,8 @@ jobs:
       target: ${{ (github.ref == 'refs/heads/release' || github.base_ref == 'release') && 'production' || 'staging' }}
 ```
 
-- GitHub Environments のデプロイ元を `aws-staging` は `main`、`aws-production` は `release` ブランチだけに限定する。環境変数として `AWS_DEPLOYMENT`（`deployment` 出力の JSON）、`AWS_DEPLOY_ROLE_ARN`、`TF_STATE_BUCKET` を設定する。AWS の固定アクセスキーは使わない。
-- [github.tf](modules/foundation/github.tf) の `github` に `repository` と `release_bucket` を指定すると既存の GitHub OIDC プロバイダーを使ってロールを作る。`repository` には [OIDC の subject](https://docs.github.com/en/actions/reference/security/oidc) の `repo:` と `:environment:` の間を指定する。アプリの公開ロールは対象環境の ECR だけを使用する。
+- GitHub Environments のデプロイ元を `aws-staging` は `main`、`aws-production` は `release` ブランチだけに限定する。環境変数として `AWS_DEPLOYMENT`（`deployment` 出力の JSON）、`AWS_DEPLOY_ROLE_ARN` を設定する。AWS の固定アクセスキーは使わない。
+- [github.tf](modules/foundation/github.tf) の `github` に `repository` を指定すると既存の GitHub OIDC プロバイダーを使ってロールを作る。`repository` には [OIDC の subject](https://docs.github.com/en/actions/reference/security/oidc) の `repo:` と `:environment:` の間を指定する。イメージの登録先は対象環境の ECR に限定する。
 - ロールは基盤 state と秘密値を直接読めない。タスク定義を変更し移行タスクを起動できるため、リポジトリと Environment の保護、ワークフロー変更のレビューを行う。独自ロールを使う場合は `github` を省略し、[ポリシー](modules/github-actions/main.tf)を参考に権限を設定する。
 - [GitHub.com の job コンテキスト](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)を使い、共通ワークフローと同じコミットの[スクリプト](../../.github/scripts/aws)を取得する。
-- [公開スクリプト](../../.github/scripts/release.sh) は S3 の `release/<アプリ名>/<環境名>/apps.tfstate` をロックして使う。同一ファミリーのタスク定義と移行用の `terraform_data` の置換を除き、削除を含む計画で停止する。旧タスク定義は残る。失敗後の再試行で Terraform に旧版の記録が残っている場合、同じアドレスの後継がある移行マーカーと、同じファミリーで `skip_destroy = true` のタスク定義に限り、旧版の記録を整理できる。
+- アプリ公開ロールには S3 の state 操作権限や ECS サービスの作成権限を付与しない。

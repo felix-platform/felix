@@ -30,8 +30,3 @@ variable "command" {
     error_message = "Supply the migration command."
   }
 }
-
-variable "release_id" {
-  type     = string
-  nullable = false
-}
