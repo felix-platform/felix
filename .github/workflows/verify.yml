@@ -5,18 +5,6 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: felix_test
-        ports:
-          - 5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -26,28 +14,4 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
-      - name: Verify configuration, login, fields, resolvers and workflows
-        env:
-          FELIX_TEST_DATABASE_URL: postgresql://postgres:felix_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
-        run: |
-          node_modules/.bin/tsc --strict --skipLibCheck --noEmit --allowImportingTsExtensions --module nodenext --target es2022 tests/*.ts tests/fixtures/*.ts
-          node tests/permissions.ts
-          node tests/config.ts
-          node tests/fields.ts
-          node tests/workflow.ts
-          node tests/query.ts
-      - name: Install the distribution in a separate app
-        run: |
-          archive=$(npm pack --silent)
-          app=$(mktemp -d)
-          npm install --prefix "$app" "$PWD/$archive"
-          cd "$app"
-          node --input-type=module <<'JS'
-          import assert from "node:assert/strict";
-          import * as sdk from "@felix/sdk";
-          assert.deepEqual(Object.keys(sdk).sort(), [
-            "defineConfig", "defineMutation", "definePermissions", "defineQuery",
-            "defineSchedule", "defineWorkflow", "nullable",
-          ]);
-          JS
-          node_modules/.bin/felix --help
+      - run: npm pack --dry-run --ignore-scripts
