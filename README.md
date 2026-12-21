@@ -539,6 +539,4 @@ npm run build
 npm pack
 ```
 
-ビルド後に `node tests/fields.ts` で列の型と必須指定を検証できます。`node tests/permissions.ts` はポリシーの自動検出、重複の拒否、テーブル・列参照の SQL 生成を確認します。`tests/config.ts` は CLI での事前登録と重複拒否、認証列のマッピング、Worker のロール、公開テーブルの切り替えを検証します。`tests/query.ts` は PostgreSQL 17 を使って RLS、Query の書き込み拒否、Mutation の更新と戻り値、権限エラー時のロールバックを検証します。スキーマとロールを作成できる専用のテスト DB を `FELIX_TEST_DATABASE_URL` に指定し、`node tests/config.ts` と `node tests/query.ts` を実行してください。
-
 リリース時は package.json とロックファイルのバージョンを更新し、対応する Git タグの GitHub Release に npm pack の成果物を添付します。
