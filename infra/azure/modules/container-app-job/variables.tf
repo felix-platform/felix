@@ -1,8 +1,8 @@
 variable "deployment" {
   description = "The deployment output from the Azure foundation."
   type = object({
-    felix_auth     = optional(bool, false)
     name           = string
+    subscription   = string
     location       = string
     group          = string
     environment_id = string
@@ -23,6 +23,10 @@ variable "backend_digest" {
 }
 
 variable "command" {
-  type    = list(string)
-  default = ["npm", "run", "migrate"]
+  type     = list(string)
+  nullable = false
+  validation {
+    condition     = length(var.command) > 0
+    error_message = "Supply the migration command."
+  }
 }

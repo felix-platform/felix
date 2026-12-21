@@ -118,7 +118,7 @@ jobs:
         run: |
           cd "$ROOT"
           terraform init -lockfile=readonly
-          source="git::https://github.com/felix-platform/felix.git//infra/auth/azure/existing?ref=$FELIX_SHA"
+          source="git::https://github.com/felix-platform/felix.git//infra/azure/auth/existing?ref=$FELIX_SHA"
           module=$(jq -er --arg source "$source" '.Modules[] | select(.Key == "felix_auth" and .Source == $source) | .Dir' .terraform/modules/modules.json)
           echo "MODULE=$module" >> "$GITHUB_ENV"
           bash "$module/release.sh" plan

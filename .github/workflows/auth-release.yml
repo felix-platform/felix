@@ -38,7 +38,7 @@ jobs:
       TARGET: ${{ inputs.environment }}
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
-      TF_VAR_deployment: ${{ inputs.cloud == 'aws' && vars.AWS_DEPLOYMENT || vars.AZURE_DEPLOYMENT }}
+      DEPLOYMENT: ${{ inputs.cloud == 'aws' && vars.AWS_DEPLOYMENT || vars.AZURE_DEPLOYMENT }}
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
       AWS_PAGER: ""
       TF_STATE_STORAGE: ${{ vars.TF_STATE_STORAGE }}
@@ -47,12 +47,14 @@ jobs:
       ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       ARM_USE_OIDC: "true"
     steps:
-      - name: Check out only Felix infrastructure at the workflow commit
+      - name: Check out Felix infrastructure and scripts at the workflow commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          sparse-checkout: infra
+          sparse-checkout: |
+            infra
+            .github/scripts
           persist-credentials: false
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd
         with:
@@ -72,7 +74,7 @@ jobs:
           tenant-id: ${{ env.ARM_TENANT_ID }}
           subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
       - name: Check deployment target
-        run: bash "infra/$CLOUD/scripts/check-target.sh"
+        run: bash ".github/scripts/$CLOUD/check-target.sh"
       - name: Copy the exact image to the deployment registry
         id: image
         env:
@@ -81,14 +83,14 @@ jobs:
           STAGING_BACKEND: ${{ inputs.staging_digest }}
           STAGING_REGISTRY_ID: ${{ vars.STAGING_REGISTRY_ID }}
           STAGING_AWS_ACCOUNT_ID: ${{ vars.STAGING_AWS_ACCOUNT_ID }}
-        run: bash infra/auth/scripts/image.sh
+        run: bash .github/scripts/auth-image.sh
       - name: Migrate PostgreSQL and deploy Felix Auth
         env:
-          TF_VAR_backend_digest: ${{ steps.image.outputs.digest }}
-        run: bash "infra/$CLOUD/scripts/release.sh"
+          BACKEND_DIGEST: ${{ steps.image.outputs.digest }}
+        run: bash .github/scripts/auth-release.sh "$CLOUD"
       - name: Verify database health and the OpenID issuer
         run: |
-          origin=$(jq -er .origin <<< "$TF_VAR_deployment")
+          origin=$(jq -er .origin <<< "$DEPLOYMENT")
           fetch() { curl -fsS --max-time 15 --retry 6 --retry-all-errors --retry-delay 5 "$origin/$1"; }
           [[ "$(fetch health)" == ok ]]
           fetch .well-known/openid-configuration | jq -e --arg origin "$origin" '.issuer == $origin'

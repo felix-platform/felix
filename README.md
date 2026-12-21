@@ -13,14 +13,14 @@ Felix は PostgreSQL と TypeScript を使う業務アプリ向けの SDK です
 | [Azure](infra/azure) | Azure Container Apps | Azure Database for PostgreSQL Flexible Server | [azure.yml](.github/workflows/azure.yml) |
 | [AWS](infra/aws) | Amazon ECS on Fargate | Amazon RDS for PostgreSQL | [aws.yml](.github/workflows/aws.yml) |
 
-アプリのリポジトリから対象クラウドのモジュールを呼び出します。初回は環境ごとに基盤を作ります。以後は `main` への push でステージング、`release` への push で本番だけを更新します。どちらも同じワークフローで、対象のコミットから Web とバックエンドをビルドし、DB 移行の成功後にアプリを更新します。ステージングと本番は DB、シークレット、Terraform state を分離します。
+呼び出し側の [ファイル差分](infra#デプロイの振り分け) で、[アプリの配備](.github/workflows/app.yml) と [基盤の配備](.github/workflows/infra.yml) を分けます。`main` への push はステージング、`release` は本番が対象です。アプリの変更と基盤の変更は別の PR にしてください。[アプリの配備](infra#アプリを配備する) はクラウド CLI で DB 移行とイメージ更新を行います。Terraform は基盤の配備で1回だけ適用します。
 
 ### Felix Auth の配備
 
 認証サーバーと管理画面は別リポジトリ `felix-auth` で開発し、1つの Docker イメージとして非公開 GHCR に配布します。運用リポジトリから [auth.yml](.github/workflows/auth.yml) を呼び出し、`image` に `ghcr.io/felix-platform/felix-auth@sha256:…` を指定します。ステージングで確認したものと同じダイジェストを本番に使います。
 
-- [Azure・AWS に新規構築する場合](infra/auth) は、環境ごとに専用の PostgreSQL と認証サーバーを用意し、移行ジョブの成功後にサーバーを更新します。
-- [既存の Azure Container App を更新する場合](infra/auth/azure/existing) は、`existing_azure: true` を指定します。既存の URL と DB を維持します。DB 移行は自動実行されないため、スキーマ変更があるときは配備前に移行を済ませます。
+- [Azure・AWS に新規構築する場合](infra#felix-auth-をデプロイする) は、環境ごとに専用の PostgreSQL と認証サーバーを用意し、移行ジョブの成功後にサーバーを更新します。
+- [既存の Azure Container App を更新する場合](infra/azure/auth/existing) は、`existing_azure: true` を指定します。既存の URL と DB を維持します。DB 移行は自動実行されないため、スキーマ変更があるときは配備前に移行を済ませます。
 
 公開クライアントやステージングの宛先限定メール OTP を使う場合は、これらに対応した **Felix Auth v1.1.0 以降** のダイジェストを明示してください。`auth.yml` の既定値は v1.0.0 です。
 
@@ -132,7 +132,7 @@ FELIX_IDP_CLIENT_ID=<管理画面の公開クライアントID>
 APP_ORIGIN=http://127.0.0.1:5173
 ```
 
-ローカルは DB の初期化後に `npm run dev` を実行します。Web は起動・ビルド時に `VITE_FELIX_IDP_*` の2項目を読み、API は起動時に `FELIX_IDP_*` でトークンの検証先と対象アプリを決めます。DB 移行に ID は不要です。クラウドでは [Azure](infra/azure) または [AWS](infra/aws) の基盤で `felix_idp_issuer` を指定し、対象の [GitHub Environment に公開 ID を設定](infra/auth/README.md#公開クライアントを手動で登録する)します。
+ローカルは DB の初期化後に `npm run dev` を実行します。Web は起動・ビルド時に `VITE_FELIX_IDP_*` の2項目を読み、API は起動時に `FELIX_IDP_*` でトークンの検証先と対象アプリを決めます。DB 移行に ID は不要です。クラウドでは [Azure](infra/azure) または [AWS](infra/aws) の基盤で `felix_idp_issuer` を指定し、対象の [GitHub Environment に公開 ID を設定](infra#公開クライアントを手動で登録する)します。
 
 起動と配備は認証 DB へアプリを登録しません。URL を変更するときは管理画面で登録済みのアプリを編集します。ID は変わりません。
 

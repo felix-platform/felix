@@ -1,0 +1,86 @@
+name: Deploy application
+
+on:
+  workflow_call:
+    inputs:
+      cloud:
+        type: string
+        required: true
+      application:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  release:
+    if: >-
+      github.event_name == 'push' && !github.event.deleted &&
+      (inputs.cloud == 'aws' || inputs.cloud == 'azure') &&
+      ((github.ref == 'refs/heads/main' && inputs.target == 'staging') ||
+       (github.ref == 'refs/heads/release' && inputs.target == 'production'))
+    concurrency:
+      group: felix-${{ inputs.cloud }}-${{ inputs.application }}-${{ inputs.target }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: ${{ inputs.cloud == 'aws' && format('aws-{0}', inputs.target) || inputs.target }}
+    defaults:
+      run:
+        working-directory: app
+    env:
+      APP_NAME: ${{ inputs.application }}
+      CLOUD: ${{ inputs.cloud }}
+      TARGET: ${{ inputs.target }}
+      AWS_PAGER: ""
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      DEPLOYMENT: ${{ inputs.cloud == 'aws' && vars.AWS_DEPLOYMENT || vars.AZURE_DEPLOYMENT }}
+      FELIX_IDP_CLIENT_ID: ${{ vars.FELIX_IDP_CLIENT_ID }}
+    steps:
+      - name: Check out the application
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: app
+          persist-credentials: false
+      - name: Check out the scripts at the workflow commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: |
+            .github/scripts
+            infra/aws/modules/ecs-task
+            infra/azure/modules/container-app-job
+          path: felix
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
+        if: inputs.cloud == 'aws'
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ fromJSON(vars.AWS_DEPLOYMENT).region }}
+          allowed-account-ids: ${{ fromJSON(vars.AWS_DEPLOYMENT).account }}
+          role-session-name: felix-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6
+        if: inputs.cloud == 'azure'
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - name: Check deployment target
+        run: bash "../felix/.github/scripts/$CLOUD/check-target.sh"
+      - name: Build and verify backend and web images
+        id: images
+        run: bash "../felix/.github/scripts/$CLOUD/images.sh"
+      - name: Migrate PostgreSQL and roll out the application
+        env:
+          BACKEND_DIGEST: ${{ steps.images.outputs.backend }}
+          WEB_DIGEST: ${{ steps.images.outputs.web }}
+        run: bash ../felix/.github/scripts/deploy.sh
