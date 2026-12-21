@@ -28,13 +28,3 @@ variable "deployment" {
 variable "backend_digest" {
   type = string
 }
-
-variable "stage" {
-  description = "Use a separate Terraform state for each release stage."
-  type        = string
-  nullable    = false
-  validation {
-    condition     = contains(["migration", "apps"], var.stage)
-    error_message = "Choose migration or apps."
-  }
-}

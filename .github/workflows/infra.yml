@@ -1,0 +1,85 @@
+name: Deploy infrastructure
+
+on:
+  workflow_call:
+    inputs:
+      cloud:
+        type: string
+        required: true
+      application:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  foundation:
+    if: >-
+      github.event_name == 'push' && !github.event.deleted &&
+      (inputs.cloud == 'aws' || inputs.cloud == 'azure') &&
+      ((github.ref == 'refs/heads/main' && inputs.target == 'staging') ||
+       (github.ref == 'refs/heads/release' && inputs.target == 'production'))
+    concurrency:
+      group: felix-${{ inputs.cloud }}-${{ inputs.application }}-${{ inputs.target }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: infra-${{ inputs.cloud }}-${{ inputs.target }}
+    env:
+      APP_NAME: ${{ inputs.application }}
+      CLOUD: ${{ inputs.cloud }}
+      TARGET: ${{ inputs.target }}
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      AWS_PAGER: ""
+      ARM_CLIENT_ID: ${{ vars.AZURE_INFRA_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      ARM_USE_OIDC: "true"
+      ARM_USE_AZUREAD: "true"
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      TF_INFRA_BUCKET: ${{ vars.TF_INFRA_BUCKET }}
+      TF_INFRA_STORAGE: ${{ vars.TF_INFRA_STORAGE }}
+    steps:
+      - name: Check out the infrastructure
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: infra
+          path: project
+          persist-credentials: false
+      - name: Check out the scripts at the workflow commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: .github/scripts
+          path: felix
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd
+        with:
+          terraform_version: 1.14.6
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
+        if: inputs.cloud == 'aws'
+        with:
+          role-to-assume: ${{ vars.AWS_INFRA_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+          role-session-name: felix-infra-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6
+        if: inputs.cloud == 'azure'
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - name: Plan and apply only the selected foundation
+        working-directory: project
+        env:
+          TF_INFRA_VARS_JSON: ${{ vars.TF_INFRA_VARS_JSON }}
+        run: bash ../felix/.github/scripts/foundation.sh

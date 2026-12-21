@@ -29,13 +29,3 @@ provider "aws" {
   region              = var.deployment.region
   allowed_account_ids = [var.deployment.account]
 }
-
-variable "stage" {
-  description = "Use a separate Terraform state for each release stage."
-  type        = string
-  nullable    = false
-  validation {
-    condition     = contains(["migration", "apps"], var.stage)
-    error_message = "Choose migration or apps."
-  }
-}

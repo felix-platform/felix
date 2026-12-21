@@ -2,6 +2,7 @@ variable "deployment" {
   description = "The deployment output from the Azure foundation."
   type = object({
     name           = string
+    subscription   = string
     location       = string
     group          = string
     environment_id = string
@@ -28,4 +29,9 @@ variable "command" {
     condition     = length(var.command) > 0
     error_message = "Supply the migration command."
   }
+}
+
+variable "release_id" {
+  type     = string
+  nullable = false
 }

@@ -3,7 +3,7 @@ variable "felix_idp_client_id" {
   type        = string
   default     = null
   validation {
-    condition     = var.stage != "apps" || local.issuer == null || can(regex("^[A-Za-z0-9_-]{8,128}$", var.felix_idp_client_id))
+    condition     = local.issuer == null || can(regex("^[A-Za-z0-9_-]{8,128}$", var.felix_idp_client_id))
     error_message = "Provide the public client ID issued in this environment's Felix Auth console."
   }
 }
@@ -29,8 +29,8 @@ locals {
 }
 
 module "apps" {
-  source = "../modules/container-apps"
-  count  = var.stage == "apps" ? 1 : 0
+  source     = "../modules/container-apps"
+  depends_on = [module.migration]
 
   deployment         = var.deployment
   backend_digest     = var.backend_digest
@@ -43,5 +43,5 @@ module "apps" {
 }
 
 output "origin" {
-  value = one(module.apps[*].origin)
+  value = module.apps.origin
 }

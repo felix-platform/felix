@@ -1,22 +1,28 @@
+variable "release_id" {
+  description = "A unique identifier for this release attempt, including retries."
+  type        = string
+  nullable    = false
+  validation {
+    condition     = length(trimspace(var.release_id)) > 0
+    error_message = "Provide a release identifier."
+  }
+}
+
 variable "command" {
   description = "Database migration command in the backend image."
   type        = list(string)
-  default     = null
+  nullable    = false
   validation {
-    condition     = var.stage != "migration" || try(length(var.command) > 0, false)
-    error_message = "Supply the database migration command for the migration stage."
+    condition     = length(var.command) > 0
+    error_message = "Supply the database migration command."
   }
 }
 
 module "migration" {
   source = "../modules/container-app-job"
-  count  = var.stage == "migration" ? 1 : 0
 
   deployment     = var.deployment
+  release_id     = var.release_id
   backend_digest = var.backend_digest
   command        = var.command
-}
-
-output "name" {
-  value = one(module.migration[*].name)
 }

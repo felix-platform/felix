@@ -87,7 +87,7 @@ jobs:
       - name: Migrate PostgreSQL and deploy Felix Auth
         env:
           TF_VAR_backend_digest: ${{ steps.image.outputs.digest }}
-        run: bash ".github/scripts/$CLOUD/release.sh"
+        run: bash .github/scripts/release.sh "$CLOUD"
       - name: Verify database health and the OpenID issuer
         run: |
           origin=$(jq -er .origin <<< "$TF_VAR_deployment")

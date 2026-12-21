@@ -6,8 +6,8 @@ locals {
 }
 
 module "apps" {
-  source = "../modules/ecs-services"
-  count  = var.stage == "apps" ? 1 : 0
+  source     = "../modules/ecs-services"
+  depends_on = [module.migration]
 
   deployment      = var.deployment
   backend_digest  = var.backend_digest
@@ -15,9 +15,9 @@ module "apps" {
 }
 
 output "origin" {
-  value = one(module.apps[*].origin)
+  value = module.apps.origin
 }
 
 output "services" {
-  value = one(module.apps[*].services)
+  value = module.apps.services
 }

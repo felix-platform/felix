@@ -1,0 +1,78 @@
+name: Separate application and infrastructure changes
+
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      cloud:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+    outputs:
+      flow:
+        description: Which deployment should run (app, infra, or none)
+        value: ${{ jobs.scope.outputs.flow }}
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      flow: ${{ steps.changes.outputs.flow }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a separate change for infrastructure
+        id: changes
+        shell: bash
+        env:
+          CLOUD: ${{ inputs.cloud }}
+          TARGET: ${{ inputs.target }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            BASE=$(git merge-base "$BASE" "$HEAD")
+          elif [[ "$GITHUB_EVENT_NAME" != push || -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
+            echo "No previous revision to compare. Skipping automatic deployment."
+            echo "flow=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Check both sides of renames, including paths with spaces or newlines.
+          git diff --no-renames --name-only -z "$BASE" "$HEAD" -- > "$RUNNER_TEMP/release-files"
+          app=false
+          infra=false
+          foundation=false
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              *.md|docs/*) continue ;;
+              infra/"$CLOUD"/"$TARGET"/*|infra/"$CLOUD"/modules/*|infra/modules/*)
+                infra=true
+                foundation=true ;;
+              infra/*|*.tf|*.tf.json|*.tfvars|*.tfvars.json|.github/scripts/*|.github/actions/*)
+                infra=true ;;
+              .github/workflows/deploy*|.github/workflows/aws.yml|.github/workflows/azure.yml|.github/workflows/auth*.yml|.github/workflows/release-scope.yml|.github/workflows/app.yml|.github/workflows/infra.yml)
+                infra=true ;;
+              apps/*|packages/*|src/*|Dockerfile|Dockerfile.*|.dockerignore|package.json|package-lock.json|tsconfig*.json|eslint.config.*)
+                app=true ;;
+            esac
+          done < "$RUNNER_TEMP/release-files"
+
+          if [[ "$infra" == true && "$app" == true ]]; then
+            echo "::error::Split application and infrastructure changes into separate pull requests."
+            exit 1
+          fi
+          flow=none
+          if [[ "$app" == true ]]; then flow=app; fi
+          if [[ "$foundation" == true ]]; then flow=infra; fi
+          echo "Selected deployment: $flow"
+          echo "flow=$flow" >> "$GITHUB_OUTPUT"

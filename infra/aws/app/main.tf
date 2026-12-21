@@ -8,16 +8,6 @@ terraform {
   }
 }
 
-variable "stage" {
-  description = "Use a separate Terraform state for each release stage."
-  type        = string
-  nullable    = false
-  validation {
-    condition     = contains(["migration", "apps"], var.stage)
-    error_message = "Choose migration or apps."
-  }
-}
-
 variable "deployment" {
   type = any
   validation {
@@ -26,7 +16,6 @@ variable "deployment" {
   }
   validation {
     condition = (
-      var.stage != "apps" ||
       try(var.deployment.felix_idp_issuer, null) == null ||
       try(toset(keys(var.deployment.tasks.api.secrets)) == toset(["DATABASE_URL"]), false)
     )

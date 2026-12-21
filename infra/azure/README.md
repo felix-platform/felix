@@ -33,7 +33,7 @@ Web の Dockerfile はビルド用ステージで `ARG VITE_FELIX_IDP_CLIENT_ID`
 | [app/migration.tf](app/migration.tf) | リリースごと | 登録済みバックエンドイメージを使う手動起動の Container Apps Job |
 | [app/api.tf](app/api.tf) | 移行成功後 | 同じネットワークを共有する Web・API の2コンテナと、非公開の DBOS Worker |
 
-各段階に専用の Terraform state を用意する。基盤の `deployment` 出力と ACR への push 後に確認した `backend_digest` を両方の段階に渡す。`source = "git::https://github.com/felix-platform/felix.git//infra/azure/app?ref=<commit>"` は共通で、移行時には `stage = "migration"` と `command` を、サービス更新時には `stage = "apps"` と `web_digest` を指定する。Job の作成後に CI が起動し、**その実行 ID** の成功を待つ。CI は実行順序とビルドを管理し、イメージの変更は Terraform に任せる。
+基盤とアプリの state は分ける。呼び出し元の `infra/azure/apps/` から [app](app) に基盤の `deployment`、ACR の `backend_digest` と `web_digest`、移行用の `command` と `release_id` を渡す。1回の `terraform apply` で Job を更新・起動し、その実行 ID の成功を待ってからサービスを更新する。
 
 ```hcl
 module "azure" {
@@ -58,11 +58,13 @@ Worker は既定で有効。Worker を使わないアプリでは、初回構築
 
 ## GitHub Actions から公開する
 
-アプリのリポジトリで [azure.yml](../../.github/workflows/azure.yml) を呼ぶ。`application` は基盤の `name` と一致させる。`main` への push は `staging`、`release` への push は `production` だけを更新する。どちらも対象のコミットから Web とバックエンドをビルドし、自環境の ACR に登録してダイジェストを照合する。環境間でイメージをコピーする権限は不要。
+アプリのリポジトリから [azure.yml](../../.github/workflows/azure.yml) を呼ぶ。`application` は基盤の `name` に合わせる。PR では差分を検査し、マージ後は [アプリ配備と基盤配備を振り分ける](../README.md#デプロイの振り分け)。`main` が `staging`、`release` が `production` に対応する。
 
 ```yaml
 name: Deploy to Azure
 on:
+  pull_request:
+    branches: [main, release]
   push:
     branches: [main, release]
 
@@ -76,13 +78,13 @@ jobs:
     uses: felix-platform/felix/.github/workflows/azure.yml@<commit>
     with:
       application: crm
-      target: ${{ github.ref == 'refs/heads/release' && 'production' || 'staging' }}
+      target: ${{ (github.ref == 'refs/heads/release' || github.base_ref == 'release') && 'production' || 'staging' }}
 ```
 
-- 呼び出し元に `web` と `backend` ターゲットのあるルートの `Dockerfile`、`infra/azure/migration` と `infra/azure/apps` の Terraform 設定とロックファイルを用意する。`module.migration.name` を `job_name` として、`module.apps.origin` を `origin` として出力する。基盤は別途適用するため、専用リポジトリで管理することもできる。
+- 呼び出し元に `web` と `backend` ターゲットのあるルートの `Dockerfile`、`infra/azure/apps` の Terraform 設定とロックファイルを用意する。`module.apps.origin` を `origin` として出力する。
 - GitHub Environments のデプロイ元を `staging` は `main`、`production` は `release` ブランチだけに限定する。環境ごとに Azure OIDC を設定し、変数 `AZURE_CLIENT_ID`、`AZURE_TENANT_ID`、`AZURE_SUBSCRIPTION_ID`、`TF_STATE_STORAGE`、`AZURE_DEPLOYMENT`（基盤の `deployment` 出力の JSON）を用意する。各環境の公開用 ID に自環境の ACR への `AcrPush` を付与する。
 - 共通ワークフローは [GitHub.com の job コンテキスト](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context) を使い、ワークフローと同じコミットの[スクリプト](../../.github/scripts/azure)を取得する。ビルドと Terraform は呼び出し元の作業ディレクトリで実行する。
-- [公開処理](../../.github/scripts/azure/release.sh) は `felix-release-<環境名>` コンテナ内の `<アプリ名>/<環境名>/migration.tfstate` と `apps.tfstate` を使う。削除や置換を含む計画では停止する。移行ジョブの成功後にアプリを更新し、指定したイメージでリビジョンが稼働していることを確認する。
+- [公開処理](../../.github/scripts/release.sh) は `felix-release-<環境名>` コンテナ内の `<アプリ名>/<環境名>/apps.tfstate` を使う。移行実行用の `terraform_data` の置換を除き、削除を含む計画では停止する。更新後、指定イメージでリビジョンが稼働していることを確認する。
 
 ## イメージと権限の契約
 

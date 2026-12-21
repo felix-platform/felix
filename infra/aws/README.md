@@ -50,10 +50,8 @@ output "deployment" {
 ## リリースの流れ
 
 1. 顧客の環境ごとに基盤を適用する。`deployment` はリソース ID、ARN、URL などを含む公開処理用の出力。基盤 state には DB パスワードとセッション鍵が入るため、公開ジョブから読み取れない場所に保存する。
-2. ECR への push 後、アプリ側の `infra/aws/migration` が [app](app/migration.tf) に `stage = "migration"`、`deployment`、`backend_digest` と `command` を渡す。`module.migration.arn` を `task_definition` として出力する。公開処理は Fargate で1タスクだけ実行し、その ARN と終了コードを照合する。
-3. 成功後、`infra/aws/apps` が [app](app/api.tf) に `stage = "apps"`、`deployment`、同じ `backend_digest` と `web_digest` を渡す。`origin` と `services`（サービス名から対象タスク定義 ARN への対応）を出力する。公開処理は稼働数と実際のリビジョンを照合し、旧版へのロールバックも検出する。
-
-どちらも `source = "git::https://github.com/felix-platform/felix.git//infra/aws/app?ref=<commit>"` を使う。`migration` と `apps` は別の state で管理する。
+2. アプリのリポジトリでは `infra/aws/apps/` の [app](app) モジュールに `deployment`、`backend_digest`、`web_digest`、`command`、`release_id` を渡す。`origin` と `services` を出力する。
+3. ECR への push 後、[DB 移行](app/migration.tf) と [サービス更新](app/api.tf) を1回の `terraform apply` で行う。新しいタスク定義の ARN を使って Fargate 上で1タスクを実行し、対象の ARN と終了コードを照合する。成功後にサービスを更新し、稼働数とリビジョンを確認する。
 
 実行時は Web と API を[同じ Fargate タスク](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-task-networking.html)に配置する。ALB は Web の 8080 番に接続し、Felix Auth では `/auth/health`、従来の OIDC では `/auth/me` に HTTP 200 が返ることを確認する。Web は `/auth` と `/graphql` を同一タスク内の API へ転送する。API は1タスク、本番は2タスクで稼働する。Worker は別のサービスで1タスクを維持し、更新時に旧タスクを先に停止する。
 
@@ -66,11 +64,13 @@ output "deployment" {
 
 ## GitHub Actions
 
-アプリのリポジトリで [aws.yml](../../.github/workflows/aws.yml) を呼ぶ。`application` は基盤の `name` と一致させる。`main` への push は `staging`、`release` への push は `production` だけを更新する。どちらも対象のコミットから Web とバックエンドをビルドし、自環境の ECR に登録してダイジェストを照合する。環境間でイメージをコピーする権限は不要。
+アプリのリポジトリから [aws.yml](../../.github/workflows/aws.yml) を呼ぶ。`application` は基盤の `name` に合わせる。PR では差分を検査し、マージ後は [アプリ配備と基盤配備を振り分ける](../README.md#デプロイの振り分け)。`main` が `staging`、`release` が `production` に対応する。
 
 ```yaml
 name: Deploy to AWS
 on:
+  pull_request:
+    branches: [main, release]
   push:
     branches: [main, release]
 
@@ -84,11 +84,11 @@ jobs:
     uses: felix-platform/felix/.github/workflows/aws.yml@<commit>
     with:
       application: crm
-      target: ${{ github.ref == 'refs/heads/release' && 'production' || 'staging' }}
+      target: ${{ (github.ref == 'refs/heads/release' || github.base_ref == 'release') && 'production' || 'staging' }}
 ```
 
 - GitHub Environments のデプロイ元を `aws-staging` は `main`、`aws-production` は `release` ブランチだけに限定する。環境変数として `AWS_DEPLOYMENT`（`deployment` 出力の JSON）、`AWS_DEPLOY_ROLE_ARN`、`TF_STATE_BUCKET` を設定する。AWS の固定アクセスキーは使わない。
 - [github.tf](modules/foundation/github.tf) の `github` に `repository` と `release_bucket` を指定すると既存の GitHub OIDC プロバイダーを使ってロールを作る。`repository` には [OIDC の subject](https://docs.github.com/en/actions/reference/security/oidc) の `repo:` と `:environment:` の間を指定する。アプリの公開ロールは対象環境の ECR だけを使用する。
 - ロールは基盤 state と秘密値を直接読めない。タスク定義を変更し移行タスクを起動できるため、リポジトリと Environment の保護、ワークフロー変更のレビューを行う。独自ロールを使う場合は `github` を省略し、[ポリシー](modules/github-actions/main.tf)を参考に権限を設定する。
 - [GitHub.com の job コンテキスト](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)を使い、共通ワークフローと同じコミットの[スクリプト](../../.github/scripts/aws)を取得する。
-- [公開スクリプト](../../.github/scripts/aws/release.sh)は S3 の `release/<アプリ名>/<環境名>/migration.tfstate` と `apps.tfstate` をロックして使う。タスク定義の同一ファミリー内での新リビジョン作成を除き、削除を含む計画で停止する。旧タスク定義は残る。不要な ECR イメージやタスク定義を整理するときは、稼働中と復旧用のリビジョンを確認する。
+- [公開スクリプト](../../.github/scripts/release.sh) は S3 の `release/<アプリ名>/<環境名>/apps.tfstate` をロックして使う。同一ファミリーのタスク定義と移行用の `terraform_data` の置換を除き、削除を含む計画で停止する。旧タスク定義は残る。失敗後の再試行で Terraform に旧版の記録が残っている場合、同じアドレスの後継がある移行マーカーと、同じファミリーで `skip_destroy = true` のタスク定義に限り、旧版の記録を整理できる。

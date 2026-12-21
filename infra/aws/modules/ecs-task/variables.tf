@@ -64,3 +64,13 @@ variable "worker_output_path" {
   type    = string
   default = "/app/apps/api/output"
 }
+
+variable "release_id" {
+  description = "Required only for the one-off migration task."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.workload != "migrate" || var.release_id != null
+    error_message = "Supply a release identifier for database migrations."
+  }
+}
