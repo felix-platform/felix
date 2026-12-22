@@ -22,12 +22,17 @@ else
   release=$(terraform show -json release.tfplan | jq -ec --arg sub "$ARM_SUBSCRIPTION_ID" '
     .output_changes.release.after as $release |
     [.resource_changes[]? | select(.mode == "managed")] |
-    select(length == 1 and .[0].address == "module.felix_auth.azapi_update_resource.release") |
+    select(length == 1 and .[0].address == "module.felix_auth.azapi_resource_action.release") |
     .[0].change | select(.actions == ["create"] or .actions == ["update"] or .actions == ["no-op"]) |
     ("/subscriptions/" + $sub + "/resourceGroups/" + $release.resource_group +
       "/providers/Microsoft.App/containerApps/" + $release.app_name) as $id |
     select((.after.resource_id | ascii_downcase) == ($id | ascii_downcase)) |
-    select(.after.body.properties.template.containers[0].image == $release.image) | $release') ||
+    .after | select(.method == "PATCH" and .when == "apply" and (.action // "") == "") |
+    .body | select(keys == ["properties"]) |
+    .properties | select(keys == ["template"]) |
+    .template | select(keys == ["containers"]) |
+    .containers | select(length == 1 and .[0].name == $release.app_name and .[0].image == $release.image) |
+    $release') ||
     { echo "Expected a plan for one existing Felix Auth container" >&2; exit 1; }
 fi
 

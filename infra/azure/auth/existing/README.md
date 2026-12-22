@@ -4,6 +4,8 @@
 
 ## 対象
 
+Azure は既存アプリの取得時にシークレットの値を返さない。取得結果を使った全体更新を避け、[Container Apps の PATCH](https://learn.microsoft.com/en-us/rest/api/resource-manager/containerapps/container-apps/update?view=rest-resource-manager-containerapps-2025-01-01) で `properties.template.containers` のみを送る。シークレット定義、イングレス、マネージド ID は送信しない。配備用 ID には対象アプリの更新権限と、接続先のマネージド環境での `Microsoft.App/managedEnvironments/join/action` が必要になる。
+
 - `<application>-staging` と `<application>-production` の Container App が、それぞれ同名の単一コンテナを 8080 番で公開している。起動コマンド、追加ボリューム、独自プローブのある環境は更新しない。
 - `PGHOST`、`PGUSER`、`PGDATABASE`、`ORIGIN`、`DEPLOYMENT` は既存の値を使う。`PGPASSWORD`、`ADMIN_PASSWORD`、`BETTER_AUTH_SECRET`、任意の `PG_CA_CERT`、本番の `SMTP_PASSWORD` は既存のシークレット参照を使う。未対応の環境変数があれば停止する。
 - STG でメール OTP を有効にしている場合は、既存の `STAGING_OTP_FROM`、`STAGING_OTP_RECIPIENT` と `STAGING_OTP_AZURE_CONNECTION_STRING` のシークレット参照を維持する。送信元と宛先は各1件とし、アドレスを含む plan と state の閲覧権限を制限する。3項目が未設定なら送信は無効のままになる。部分設定と本番での指定は拒否する。
@@ -14,6 +16,8 @@
 運用リポジトリの `infra/environments/<application>-<environment>/main.tf` に専用の Azure Blob バックエンドと次の設定を用意する。`<commit>` はワークフローとモジュールで同じ40桁の Felix コミット SHA を指定する。`terraform providers lock -platform=linux_amd64` で作成した `.terraform.lock.hcl` を各ルートに含める。
 
 以前の構成から更新する場合は、モジュールの参照先と、呼び出し側でパスを検証している箇所を一緒に `infra/azure/auth/existing` に変更する。Terraform のモジュール名と state のキーはそのまま使う。
+
+既存の state に `module.felix_auth.azapi_update_resource.release` がある場合、更新前に state を保全し、対象のアドレスだけを `terraform state rm` で管理対象から外す。初回適用や旧定義がない場合は不要。新しい `azapi_resource_action.release` の初回の `create` は既存アプリへの部分更新を表す。アクション自体は外部の変更を検出しないため、配備後は稼働リビジョンとイメージも照合する。
 
 ```hcl
 terraform {
