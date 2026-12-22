@@ -110,11 +110,13 @@ locals {
   )
 }
 
-# The host, database, managed identity, ingress and Key Vault belong to the
-# existing deployment. This state owns only the application container.
-resource "azapi_update_resource" "release" {
+# A GET omits inline secret values. A read/merge/PUT would replay invalid
+# secret definitions, so PATCH only the existing app's container template.
+resource "azapi_resource_action" "release" {
   type        = data.azapi_resource.host.type
   resource_id = data.azapi_resource.host.id
+  method      = "PATCH"
+  when        = "apply"
   body = {
     properties = {
       template = {
